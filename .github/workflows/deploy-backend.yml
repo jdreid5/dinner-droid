@@ -1,0 +1,62 @@
+name: Deploy Backend to Fly.io
+
+on:
+  # Only trigger on push to main when backend files change
+  push:
+    branches:
+      - main
+    paths:
+      - 'backend/**'
+      - '.github/workflows/deploy-backend.yml'
+  
+  # Allow manual deployment with optional Typesense deployment
+  workflow_dispatch:
+    inputs:
+      deploy_typesense:
+        description: 'Also deploy Typesense?'
+        required: false
+        type: boolean
+        default: false
+
+# Prevent concurrent deployments
+concurrency:
+  group: deploy-backend
+  cancel-in-progress: false
+
+jobs:
+  deploy-backend:
+    name: Deploy Backend App
+    runs-on: ubuntu-latest
+    environment: production
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Fly.io CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+      
+      - name: Deploy backend to Fly.io
+        run: flyctl deploy --remote-only
+        working-directory: ./backend
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+  
+  deploy-typesense:
+    name: Deploy Typesense (Manual)
+    runs-on: ubuntu-latest
+    environment: production
+    if: github.event_name == 'workflow_dispatch' && inputs.deploy_typesense == true
+    
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+      
+      - name: Setup Fly.io CLI
+        uses: superfly/flyctl-actions/setup-flyctl@master
+      
+      - name: Deploy Typesense to Fly.io
+        run: flyctl deploy --remote-only -c fly.typesense.toml
+        working-directory: ./backend
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
