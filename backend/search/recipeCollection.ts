@@ -1,5 +1,5 @@
 import type { CollectionCreateSchema } from "typesense/lib/Typesense/Collections";
-import { getTypesenseClient } from "./typesenseClient";
+import { getTypesenseAdminClient } from "./typesenseClient";
 
 export const RECIPE_COLLECTION = "recipes";
 
@@ -13,7 +13,7 @@ export const recipesCollectionSchema: CollectionCreateSchema = {
 };
 
 export async function ensureRecipeCollection(): Promise<void> {
-	const client = getTypesenseClient();
+	const client = getTypesenseAdminClient();
 	try {
 		await client.collections(RECIPE_COLLECTION).retrieve();
 	} catch (err: unknown) {

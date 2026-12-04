@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { ensureRecipeCollection, RECIPE_COLLECTION } from "./recipeCollection";
 import { toRecipeDocument } from "./recipeDocument";
-import { getTypesenseClient } from "./typesenseClient";
+import { getTypesenseAdminClient } from "./typesenseClient";
 
 export async function indexRecipe(prisma: PrismaClient, recipeId: number): Promise<void> {
 	const recipe = await prisma.recipe.findUnique({
@@ -13,7 +13,7 @@ export async function indexRecipe(prisma: PrismaClient, recipeId: number): Promi
 
 	await ensureRecipeCollection();
 
-	const client = getTypesenseClient();
+	const client = getTypesenseAdminClient();
 	await client
 		.collections(RECIPE_COLLECTION)
 		.documents()

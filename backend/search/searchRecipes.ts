@@ -1,7 +1,7 @@
 import type { PrismaClient } from "@prisma/client";
 import { RECIPE_COLLECTION } from "./recipeCollection";
 import type { RecipeSearchDocument } from "./recipeDocument";
-import { getTypesenseClient } from "./typesenseClient";
+import { getTypesenseSearchClient } from "./typesenseClient";
 
 export type RecipeCard = {
 	id: number;
@@ -19,7 +19,7 @@ export async function searchRecipes(
 	if (!trimmed) return [];
 
 	const limit = options.limit ?? 100;
-	const client = getTypesenseClient();
+	const client = getTypesenseSearchClient();
 
 	const results = await client.collections(RECIPE_COLLECTION).documents().search({
 		q: trimmed,
