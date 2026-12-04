@@ -30,6 +30,7 @@ model User {
   sessions Session[]
   passwordResetTokens PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
+  productChoices UserProductChoice[]
 }
 
 model Session {
@@ -135,7 +136,8 @@ model Ingredient {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  usedIn RecipeIngredient[] @relation("IngredientUses") // <-- name matches below
+  usedIn RecipeIngredient[] @relation("IngredientUses")
+  userProductChoices UserProductChoice[]
 
   @@index([name])
 }
@@ -223,4 +225,60 @@ model Favourite {
 
   @@id([userId, recipeId])
   @@index([userId])
+}
+
+// ---- Retailer Integration ----
+model Retailer {
+  id        Int      @id @default(autoincrement())
+  slug      String   @unique // e.g., "tesco", "sainsburys", "ocado"
+  name      String   // e.g., "Tesco", "Sainsbury's", "Ocado"
+  searchUrlTemplate String?  // e.g., "https://www.tesco.com/shop/en-GB/search?query={query}"
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  products RetailerProduct[]
+  userProductChoices UserProductChoice[]
+
+  @@index([slug])
+}
+
+model RetailerProduct {
+  id         Int      @id @default(autoincrement())
+  retailerId Int
+  retailer   Retailer @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+
+  productId   String  // Retailer-specific product ID
+  name        String
+  packSize    String? // e.g., "500g", "1L", "6 pack"
+  priceInPence Int?
+  imageUrl    String?
+  productUrl  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  userChoices UserProductChoice[]
+
+  @@unique([retailerId, productId])
+  @@index([retailerId])
+  @@index([name])
+}
+
+model UserProductChoice {
+  userId            Int
+  user              User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  ingredientId      Int
+  ingredient        Ingredient       @relation(fields: [ingredientId], references: [id], onDelete: Cascade)
+  retailerId        Int
+  retailer          Retailer         @relation(fields: [retailerId], references: [id], onDelete: Cascade)
+  retailerProductId Int?
+  retailerProduct   RetailerProduct? @relation(fields: [retailerProductId], references: [id], onDelete: SetNull)
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@id([userId, ingredientId, retailerId])
+  @@index([userId])
+  @@index([ingredientId])
+  @@index([retailerId])
 }
