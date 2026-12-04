@@ -24,6 +24,7 @@ RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate
 
 COPY tsconfig.json server.ts auth.ts import.ts ./
 COPY search ./search
+COPY lib ./lib
 RUN npx tsc
 
 # ---------- Runtime ----------

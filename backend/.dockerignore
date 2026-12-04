@@ -1,9 +1,26 @@
 node_modules
 dist
+coverage
 npm-debug.log*
-.env
-.env.*
-*.db-journal
+
+# Environment files
+**/.env
+**/.env.*
+
+# Local SQLite journal files (do not exclude prisma/dev.db, which is optionally
+# bundled as seed.db by the Dockerfile)
+**/*.db-journal
+**/*.db-shm
+**/*.db-wal
+
+# Tests and test configuration
+**/*.test.*
+**/*.spec.*
+**/__tests__
+lib/sharedIngredientTestCorpus.ts
+vitest.config.*
+
+# Build and editor artifacts
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
