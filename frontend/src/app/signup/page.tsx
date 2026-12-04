@@ -1,10 +1,12 @@
 "use client";
 
 import { useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/app/context/AuthContext";
 import { Button, Card, Input, SectionHeading } from "@/app/components/ui";
+
+const DEFAULT_SIGNUP_MESSAGE =
+	"If an account with that email did not already exist, it has been created. You can now log in.";
 
 function getSafeNextPath(): string {
 	const next = new URLSearchParams(window.location.search).get("next");
@@ -13,13 +15,14 @@ function getSafeNextPath(): string {
 }
 
 export default function SignupPage() {
-	const router = useRouter();
 	const { signup } = useAuth();
 
 	const [name, setName] = useState("");
 	const [email, setEmail] = useState("");
 	const [password, setPassword] = useState("");
 	const [error, setError] = useState<string | null>(null);
+	const [submittedMessage, setSubmittedMessage] = useState<string | null>(null);
+	const [loginHref, setLoginHref] = useState("/login");
 	const [submitting, setSubmitting] = useState(false);
 
 	const handleSubmit = async (e: React.FormEvent) => {
@@ -27,15 +30,41 @@ export default function SignupPage() {
 		setError(null);
 		setSubmitting(true);
 		try {
-			await signup(email, password, name || undefined);
-		router.push(getSafeNextPath());
-			router.refresh();
+			const result = await signup(email, password, name || undefined);
+			const nextPath = getSafeNextPath();
+			setLoginHref(
+				nextPath !== "/" ? `/login?next=${encodeURIComponent(nextPath)}` : "/login",
+			);
+			setSubmittedMessage(result.message || DEFAULT_SIGNUP_MESSAGE);
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Signup failed");
 		} finally {
 			setSubmitting(false);
 		}
 	};
+
+	if (submittedMessage) {
+		return (
+			<main className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-4 py-16">
+				<Card>
+					<SectionHeading className="text-center">Next step</SectionHeading>
+					<h1 className="mb-4 mt-1 text-center text-3xl text-ink">Continue to Log In</h1>
+					<p
+						role="status"
+						className="mb-6 rounded-md border border-border bg-surface px-3 py-3 text-center text-sm text-ink"
+					>
+						{submittedMessage}
+					</p>
+					<Link
+						href={loginHref}
+						className="inline-flex w-full items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+					>
+						Log In
+					</Link>
+				</Card>
+			</main>
+		);
+	}
 
 	return (
 		<main className="mx-auto flex min-h-[70vh] max-w-sm flex-col justify-center px-4 py-16">

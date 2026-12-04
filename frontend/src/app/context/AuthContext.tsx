@@ -14,7 +14,7 @@ type AuthContextValue = {
 	user: User | null;
 	loading: boolean;
 	login: (email: string, password: string) => Promise<void>;
-	signup: (email: string, password: string, name?: string) => Promise<void>;
+	signup: (email: string, password: string, name?: string) => Promise<{ ok: boolean; message: string }>;
 	logout: () => Promise<void>;
 };
 
@@ -39,8 +39,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
 	const signup = useCallback(
 		async (email: string, password: string, name?: string) => {
-			const { user } = await api.signup(email, password, name);
-			setUser(user);
+			return api.signup(email, password, name);
 		},
 		[],
 	);

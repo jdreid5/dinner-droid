@@ -241,7 +241,7 @@ export async function signup(
 	email: string,
 	password: string,
 	name?: string,
-): Promise<{ user: User }> {
+): Promise<{ ok: boolean; message: string }> {
 	const res = await fetch("/api/auth/signup", {
 		method: "POST",
 		headers: { "Content-Type": "application/json" },

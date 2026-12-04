@@ -1,5 +1,5 @@
-import { describe, expect, it } from "vitest";
-import { ApiError, getUserFacingErrorMessage } from "./api";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ApiError, getUserFacingErrorMessage, signup } from "./api";
 
 describe("ApiError", () => {
 	it("creates an error with status and body information", () => {
@@ -54,5 +54,54 @@ describe("getUserFacingErrorMessage", () => {
 	it("handles null and undefined errors", () => {
 		expect(getUserFacingErrorMessage(null, "Fallback")).toBe("Fallback");
 		expect(getUserFacingErrorMessage(undefined, "Fallback")).toBe("Fallback");
+	});
+});
+
+describe("signup", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("returns the neutral acceptance payload on 202", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					ok: true,
+					message:
+						"If an account with that email did not already exist, it has been created. You can now log in.",
+				}),
+				{ status: 202, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		const result = await signup("cook@example.com", "password123", "Cook");
+
+		expect(fetchSpy).toHaveBeenCalledWith("/api/auth/signup", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				email: "cook@example.com",
+				password: "password123",
+				name: "Cook",
+			}),
+		});
+		expect(result).toEqual({
+			ok: true,
+			message:
+				"If an account with that email did not already exist, it has been created. You can now log in.",
+		});
+	});
+
+	it("surfaces rate-limit error messages from 429 responses", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ error: "Too many signup attempts. Please try again later." }),
+				{ status: 429, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		await expect(signup("cook@example.com", "password123")).rejects.toThrow(
+			"Too many signup attempts. Please try again later.",
+		);
 	});
 });
