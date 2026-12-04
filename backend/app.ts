@@ -1,8 +1,10 @@
+import { createHash, timingSafeEqual } from "crypto";
+import { isIP } from "net";
 import express, { Express, NextFunction, Request, Response } from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
-import rateLimit from "express-rate-limit";
+import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { PrismaClient } from "@prisma/client";
 import {
 	hashPassword,
@@ -19,6 +21,7 @@ import { createImportRouter } from "./import";
 export const GENERIC_SERVER_ERROR = "Internal server error";
 export const SIGNUP_ACCEPTED_MESSAGE =
 	"If an account with that email did not already exist, it has been created. You can now log in.";
+export const PROXY_SECRET_HEADER = "x-proxy-secret";
 
 export const PLACEHOLDER_FRONTEND_ORIGIN = "https://your-frontend.example.com";
 const DEFAULT_DEV_FRONTEND_ORIGIN = "http://localhost:3000";
@@ -46,6 +49,7 @@ export type CreateAppOptions = {
 	searchRecipesFn?: typeof searchRecipes;
 	frontendOrigin?: string;
 	trustProxy?: number | false;
+	proxySharedSecret?: string | null;
 	authRateLimit?: AuthRateLimitOptions;
 };
 
@@ -178,6 +182,108 @@ export function validateCreatePlanBody(body: unknown): CreatePlanValidationResul
 	return { ok: true, recipeIds, startsOn, notes };
 }
 
+function normalizeIpCandidate(raw: string | undefined | null): string | null {
+	if (!raw) return null;
+	let candidate = raw.trim();
+	if (!candidate) return null;
+
+	if (candidate.startsWith("[")) {
+		const closing = candidate.indexOf("]");
+		if (closing > 1) {
+			candidate = candidate.slice(1, closing);
+		}
+	} else if (
+		candidate.includes(".") &&
+		candidate.includes(":") &&
+		!candidate.toLowerCase().startsWith("::ffff:")
+	) {
+		const lastColon = candidate.lastIndexOf(":");
+		if (lastColon > 0) {
+			candidate = candidate.slice(0, lastColon);
+		}
+	}
+
+	if (candidate.toLowerCase().startsWith("::ffff:")) {
+		const ipv4 = candidate.slice(7);
+		if (isIP(ipv4) === 4) {
+			return ipv4;
+		}
+	}
+
+	return isIP(candidate) !== 0 ? candidate : null;
+}
+
+function getHeaderString(req: Request, name: string): string | undefined {
+	const value = req.headers[name];
+	if (typeof value === "string") return value;
+	if (Array.isArray(value)) return value[0];
+	return undefined;
+}
+
+function constantTimeSecretEqual(provided: string, expected: string): boolean {
+	const providedHash = createHash("sha256").update(provided, "utf8").digest();
+	const expectedHash = createHash("sha256").update(expected, "utf8").digest();
+	return timingSafeEqual(providedHash, expectedHash);
+}
+
+export function isTrustedProxyRequest(
+	req: Request,
+	proxySharedSecret: string | undefined,
+): boolean {
+	if (!proxySharedSecret) return false;
+	const provided = getHeaderString(req, PROXY_SECRET_HEADER);
+	if (!provided) return false;
+	return constantTimeSecretEqual(provided, proxySharedSecret);
+}
+
+export function resolveClientIp(
+	req: Request,
+	options: { proxySharedSecret?: string | undefined; trustProxy?: number | false } = {},
+): string {
+	const { proxySharedSecret, trustProxy = false } = options;
+
+	if (isTrustedProxyRequest(req, proxySharedSecret)) {
+		// 1. Prefer Vercel's dedicated client-IP header (overwritten at Vercel's edge,
+		//    preserved through Fly's proxy).
+		const vercelForwarded = getHeaderString(req, "x-vercel-forwarded-for");
+		if (vercelForwarded) {
+			const first = normalizeIpCandidate(vercelForwarded.split(",")[0]);
+			if (first) return first;
+		}
+
+		// 2. Fallback to x-real-ip (set by Vercel Edge to the client IP).
+		const realIp = normalizeIpCandidate(getHeaderString(req, "x-real-ip"));
+		if (realIp) return realIp;
+
+		// 3. Fallback to x-forwarded-for before Fly's appended proxy hop(s).
+		const xff = getHeaderString(req, "x-forwarded-for");
+		if (xff) {
+			const parts = xff
+				.split(",")
+				.map((part) => part.trim())
+				.filter(Boolean);
+			const hopsToStrip = typeof trustProxy === "number" ? trustProxy : 0;
+			const clientIndex = parts.length - 1 - hopsToStrip;
+			if (clientIndex >= 0) {
+				const candidate = normalizeIpCandidate(parts[clientIndex]);
+				if (candidate) return candidate;
+			}
+			const first = normalizeIpCandidate(parts[0]);
+			if (first) return first;
+		}
+	}
+
+	// Direct / unverified requests: never trust client-supplied forwarding headers
+	// beyond Express's `trust proxy` hop count (Fly appends the direct peer to
+	// X-Forwarded-For / Fly-Client-IP, which Express exposes as req.ip).
+	return (
+		normalizeIpCandidate(req.ip) ??
+		normalizeIpCandidate(req.socket?.remoteAddress) ??
+		req.ip ??
+		"unknown"
+	);
+}
+
 export function resolveTrustProxy(env: NodeJS.ProcessEnv = process.env): number | false {
 	const raw = env.TRUST_PROXY;
 	if (raw !== undefined && raw.trim() !== "") {
@@ -234,6 +340,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
 	const app = express();
 	const authenticate = createAuthMiddleware(prisma);
 
+	const proxySharedSecret =
+		options.proxySharedSecret !== undefined
+			? options.proxySharedSecret?.trim() || undefined
+			: env.PROXY_SHARED_SECRET?.trim() || undefined;
 	app.disable("x-powered-by");
 	if (trustProxy !== false) {
 		app.set("trust proxy", trustProxy);
@@ -249,11 +359,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.use(express.json({ limit: "2mb" }));
 
+	const authRateLimitKey = (req: Request): string =>
+		ipKeyGenerator(resolveClientIp(req, { proxySharedSecret, trustProxy }));
+
 	const loginLimiter = rateLimit({
 		windowMs: options.authRateLimit?.loginWindowMs ?? DEFAULT_LOGIN_WINDOW_MS,
 		limit: options.authRateLimit?.loginMax ?? DEFAULT_LOGIN_MAX,
 		standardHeaders: "draft-8",
 		legacyHeaders: false,
+		keyGenerator: authRateLimitKey,
 		message: { error: "Too many login attempts. Please try again later." },
 	});
 
@@ -262,6 +376,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		limit: options.authRateLimit?.signupMax ?? DEFAULT_SIGNUP_MAX,
 		standardHeaders: "draft-8",
 		legacyHeaders: false,
+		keyGenerator: authRateLimitKey,
 		message: { error: "Too many signup attempts. Please try again later." },
 	});
 
@@ -793,7 +908,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(401).json({ error: "Invalid email or password" });
 			}
 
-			const token = await createSessionToken(prisma, user.id, req);
+			const clientIp = resolveClientIp(req, { proxySharedSecret, trustProxy });
+			const token = await createSessionToken(prisma, user.id, req, clientIp);
 			setSessionCookie(res, token);
 
 			return res.json({ user: { id: user.id, email: user.email, name: user.name } });

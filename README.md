@@ -104,6 +104,7 @@ Configure the following environment variables as appropriate for your environmen
 | `PORT` | HTTP port the Express server listens on |
 | `NODE_ENV` | Runtime mode (enables proxy trust and `Secure` `SameSite=Lax` session cookies in production) |
 | `TRUST_PROXY` | Optional non-negative integer hop count for Express `trust proxy` (defaults to `1` in production / on Fly.io) |
+| `PROXY_SHARED_SECRET` | Shared secret sent by the Next.js `/api/*` proxy (`x-proxy-secret`) so the backend trusts Vercel's client-IP headers only for proxied traffic |
 | `FRONTEND_ORIGIN` | Allowed frontend origin for CORS and credentialed requests |
 | `TYPESENSE_HOST` | Typesense server hostname |
 | `TYPESENSE_PORT` | Typesense server port |
@@ -118,6 +119,7 @@ Configure the following environment variables as appropriate for your environmen
 | --- | --- |
 | `API_BASE_URL` | Backend API base URL used by Next.js `/api/*` rewrites and server-side requests |
 | `NEXT_PUBLIC_API_BASE_URL` | Fallback backend API base URL for server-side requests when `API_BASE_URL` is unset |
+| `PROXY_SHARED_SECRET` | Shared secret attached as `x-proxy-secret` by `frontend/src/proxy.ts` on `/api/*` requests so the backend can attribute proxied traffic to the real client IP |
 
 ### CI / Deployment (GitHub Actions)
 

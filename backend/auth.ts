@@ -41,6 +41,7 @@ export async function createSessionToken(
 	prisma: PrismaClient,
 	userId: number,
 	req: Request,
+	clientIp?: string | null,
 ): Promise<string> {
 	const rawToken = randomBytes(32).toString("hex");
 	const tokenHash = sha256(rawToken);
@@ -51,7 +52,7 @@ export async function createSessionToken(
 			tokenHash,
 			expiresAt: new Date(Date.now() + SESSION_MAX_AGE_MS),
 			userAgent: req.headers["user-agent"] ?? null,
-			ipAddress: req.ip ?? null,
+			ipAddress: clientIp ?? req.ip ?? null,
 		},
 	});
 

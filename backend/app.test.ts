@@ -3,8 +3,10 @@ import request from "supertest";
 import type { PrismaClient } from "@prisma/client";
 import {
 	GENERIC_SERVER_ERROR,
+	PROXY_SECRET_HEADER,
 	SIGNUP_ACCEPTED_MESSAGE,
 	createApp,
+	resolveClientIp,
 	resolveTrustProxy,
 } from "./app";
 import { hashPassword } from "./auth";
@@ -183,6 +185,195 @@ describe("auth rate limiting & Fly proxy handling", () => {
 			const res = await request(app).get("/api/auth/me");
 			expect(res.status).toBe(401);
 		}
+	});
+
+	it("keys verified Vercel-proxied requests by real client IP even when sharing a Vercel egress IP", async () => {
+		const prisma = createMockPrisma();
+		const app = createApp({
+			prisma,
+			trustProxy: 1,
+			proxySharedSecret: "vercel-fly-shared-secret",
+			authRateLimit: { loginMax: 2, loginWindowMs: 60_000 },
+		});
+
+		// Client A (203.0.113.10) proxied via Vercel egress 76.76.21.10 -> Fly
+		const a1 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "203.0.113.10")
+			.set("X-Real-IP", "203.0.113.10")
+			.set("X-Forwarded-For", "203.0.113.10, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		const a2 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "203.0.113.10")
+			.set("X-Real-IP", "203.0.113.10")
+			.set("X-Forwarded-For", "203.0.113.10, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		const a3 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "203.0.113.10")
+			.set("X-Real-IP", "203.0.113.10")
+			.set("X-Forwarded-For", "203.0.113.10, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+
+		expect(a1.status).toBe(401);
+		expect(a2.status).toBe(401);
+		expect(a3.status).toBe(429);
+
+		// Client B (203.0.113.20) arriving through the SAME Vercel egress IP 76.76.21.10 is NOT locked out
+		const b1 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "203.0.113.20")
+			.set("X-Real-IP", "203.0.113.20")
+			.set("X-Forwarded-For", "203.0.113.20, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+
+		expect(b1.status).toBe(401);
+	});
+
+	it("rejects spoofed Vercel headers from direct-to-Fly callers without a valid proxy secret", async () => {
+		const prisma = createMockPrisma();
+		const app = createApp({
+			prisma,
+			trustProxy: 1,
+			proxySharedSecret: "vercel-fly-shared-secret",
+			authRateLimit: { loginMax: 2, loginWindowMs: 60_000 },
+		});
+
+		// Direct caller (198.51.100.99 appended by Fly) forging Vercel headers + wrong/missing secret
+		const r1 = await request(app)
+			.post("/api/auth/login")
+			.set("X-Vercel-Forwarded-For", "203.0.113.1")
+			.set("X-Real-IP", "203.0.113.1")
+			.set("X-Forwarded-For", "203.0.113.1, 198.51.100.99")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		const r2 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "wrong-secret")
+			.set("X-Vercel-Forwarded-For", "203.0.113.2")
+			.set("X-Real-IP", "203.0.113.2")
+			.set("X-Forwarded-For", "203.0.113.2, 198.51.100.99")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		const r3 = await request(app)
+			.post("/api/auth/login")
+			.set("X-Vercel-Forwarded-For", "203.0.113.3")
+			.set("X-Real-IP", "203.0.113.3")
+			.set("X-Forwarded-For", "203.0.113.3, 198.51.100.99")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+
+		expect(r1.status).toBe(401);
+		expect(r2.status).toBe(401);
+		expect(r3.status).toBe(429);
+	});
+
+	it("groups proxied IPv6 addresses by /56 subnet so rotating host bits cannot bypass limits", async () => {
+		const prisma = createMockPrisma();
+		const app = createApp({
+			prisma,
+			trustProxy: 1,
+			proxySharedSecret: "vercel-fly-shared-secret",
+			authRateLimit: { loginMax: 2, loginWindowMs: 60_000 },
+		});
+
+		const r1 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "2001:db8:abcd:1234::1")
+			.set("X-Forwarded-For", "2001:db8:abcd:1234::1, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		const r2 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "2001:db8:abcd:1234::2")
+			.set("X-Forwarded-For", "2001:db8:abcd:1234::2, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		const r3 = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "2001:db8:abcd:1234::3")
+			.set("X-Forwarded-For", "2001:db8:abcd:1234::3, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+
+		expect(r1.status).toBe(401);
+		expect(r2.status).toBe(401);
+		expect(r3.status).toBe(429);
+
+		// A different /56 subnet gets an independent bucket
+		const otherSubnet = await request(app)
+			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "2001:db8:abcd:5600::1")
+			.set("X-Forwarded-For", "2001:db8:abcd:5600::1, 76.76.21.10")
+			.send({ email: "user@example.com", password: "wrongpassword" });
+		expect(otherSubnet.status).toBe(401);
+	});
+});
+
+describe("resolveClientIp", () => {
+	it("falls back through x-vercel-forwarded-for, x-real-ip, and pre-Fly x-forwarded-for when proxy secret matches", () => {
+		const secret = "shared-secret";
+
+		expect(
+			resolveClientIp(
+				{
+					headers: {
+						[PROXY_SECRET_HEADER]: secret,
+						"x-vercel-forwarded-for": "203.0.113.11",
+						"x-real-ip": "203.0.113.22",
+						"x-forwarded-for": "203.0.113.33, 76.76.21.10",
+					},
+					ip: "76.76.21.10",
+				} as never,
+				{ proxySharedSecret: secret, trustProxy: 1 },
+			),
+		).toBe("203.0.113.11");
+
+		expect(
+			resolveClientIp(
+				{
+					headers: {
+						[PROXY_SECRET_HEADER]: secret,
+						"x-real-ip": "203.0.113.22",
+						"x-forwarded-for": "203.0.113.33, 76.76.21.10",
+					},
+					ip: "76.76.21.10",
+				} as never,
+				{ proxySharedSecret: secret, trustProxy: 1 },
+			),
+		).toBe("203.0.113.22");
+
+		expect(
+			resolveClientIp(
+				{
+					headers: {
+						[PROXY_SECRET_HEADER]: secret,
+						"x-forwarded-for": "203.0.113.33, 76.76.21.10",
+					},
+					ip: "76.76.21.10",
+				} as never,
+				{ proxySharedSecret: secret, trustProxy: 1 },
+			),
+		).toBe("203.0.113.33");
+	});
+
+	it("ignores Vercel headers and uses req.ip when proxy secret is missing or wrong", () => {
+		expect(
+			resolveClientIp(
+				{
+					headers: {
+						"x-vercel-forwarded-for": "203.0.113.11",
+						"x-real-ip": "203.0.113.22",
+						"x-forwarded-for": "203.0.113.33, 198.51.100.99",
+					},
+					ip: "::ffff:198.51.100.99",
+				} as never,
+				{ proxySharedSecret: "shared-secret", trustProxy: 1 },
+			),
+		).toBe("198.51.100.99");
 	});
 });
 
@@ -391,16 +582,35 @@ describe("login session cookie", () => {
 				}),
 			},
 		});
-		const app = createApp({ prisma, trustProxy: 1 });
+		const app = createApp({
+			prisma,
+			env: {
+				...process.env,
+				NODE_ENV: "production",
+				FRONTEND_ORIGIN: "https://dinnerdroid.vercel.app",
+			},
+			trustProxy: 1,
+			proxySharedSecret: "vercel-fly-shared-secret",
+		});
 
 		const res = await request(app)
 			.post("/api/auth/login")
+			.set(PROXY_SECRET_HEADER, "vercel-fly-shared-secret")
+			.set("X-Vercel-Forwarded-For", "203.0.113.50")
+			.set("X-Forwarded-For", "203.0.113.50, 76.76.21.10")
 			.send({ email: "cook@example.com", password: "correct-password" });
 
 		expect(res.status).toBe(200);
 		expect(res.body).toEqual({
 			user: { id: 7, email: "cook@example.com", name: "Cook" },
 		});
+		expect(prisma.session.create).toHaveBeenCalledWith(
+			expect.objectContaining({
+				data: expect.objectContaining({
+					ipAddress: "203.0.113.50",
+				}),
+			}),
+		);
 		const setCookie = res.headers["set-cookie"] as unknown as string[] | undefined;
 		expect(setCookie).toBeDefined();
 		const cookieHeader = setCookie?.[0] ?? "";
