@@ -1,20 +1,64 @@
 "use client";
 
-import { useState, useEffect, useCallback } from "react";
+import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
 import type { ShoppingListItem } from "@/app/types/recipe";
 import { getShoppingList } from "@/lib/api";
-import { Button, Input, SectionHeading } from "@/app/components/ui";
-import { buildRetailerSearchUrl, normalizeIngredientForSearch, type RetailerSlug } from "@/lib/retailer";
+import { Button, Input, SectionHeading, Select } from "@/app/components/ui";
+import {
+	buildRetailerSearchUrl,
+	DEFAULT_RETAILER,
+	getAllRetailers,
+	isValidRetailerSlug,
+	normalizeIngredientForSearch,
+	RETAILER_STORAGE_KEY,
+	RETAILERS,
+	type RetailerSlug,
+} from "@/lib/retailer";
 import {
 	buildPlainTextList,
 	calculateProgress,
-	filterPantryItems,
 	shouldUseShare,
 } from "@/lib/shoppingListHelpers";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
 const MIN_PORTIONS = 1;
 const MAX_PORTIONS = 10;
+
+const retailerListeners = new Set<() => void>();
+
+function notifyRetailerListeners() {
+	retailerListeners.forEach((listener) => listener());
+}
+
+function subscribeRetailer(listener: () => void) {
+	retailerListeners.add(listener);
+	const onStorage = (event: StorageEvent) => {
+		if (event.key === null || event.key === RETAILER_STORAGE_KEY) {
+			listener();
+		}
+	};
+	window.addEventListener("storage", onStorage);
+	return () => {
+		retailerListeners.delete(listener);
+		window.removeEventListener("storage", onStorage);
+	};
+}
+
+function getRetailerSnapshot(): RetailerSlug {
+	try {
+		const stored = window.localStorage.getItem(RETAILER_STORAGE_KEY);
+		if (stored !== null && isValidRetailerSlug(stored)) {
+			return stored;
+		}
+		return DEFAULT_RETAILER;
+	} catch {
+		return DEFAULT_RETAILER;
+	}
+}
+
+function getRetailerServerSnapshot(): RetailerSlug {
+	return DEFAULT_RETAILER;
+}
 
 const itemKey = (item: ShoppingListItem) =>
 	`${item.name}|${item.unit ?? ""}`;
@@ -56,7 +100,9 @@ function buildShoppingListCsv(
 		.join("\r\n")}\r\n`;
 }
 
-type ViewMode = "default" | "shop-tesco";
+type ViewMode = "default" | "shop";
+
+const ALL_RETAILERS = getAllRetailers();
 
 export default function ShoppingList({ planId }: { planId: number }) {
 	const [portions, setPortions] = useState(2);
@@ -66,6 +112,25 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	const [error, setError] = useState<string | null>(null);
 	const [viewMode, setViewMode] = useState<ViewMode>("default");
 	const [hidePantry, setHidePantry] = useState(false);
+
+	const storedRetailer = useSyncExternalStore(
+		subscribeRetailer,
+		getRetailerSnapshot,
+		getRetailerServerSnapshot,
+	);
+	const [fallbackRetailer, setFallbackRetailer] = useState<RetailerSlug | null>(null);
+	const selectedRetailer = fallbackRetailer ?? storedRetailer;
+	const currentRetailer = RETAILERS[selectedRetailer];
+
+	const handleRetailerChange = (slug: RetailerSlug) => {
+		try {
+			window.localStorage.setItem(RETAILER_STORAGE_KEY, slug);
+			setFallbackRetailer(null);
+			notifyRetailerListeners();
+		} catch {
+			setFallbackRetailer(slug);
+		}
+	};
 
 	const fetchList = useCallback(async (p: number) => {
 		setLoading(true);
@@ -164,7 +229,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	const renderSection = (title: string, sectionItems: ShoppingListItem[]) => {
 		if (sectionItems.length === 0) return null;
 
-		const isShopMode = viewMode === "shop-tesco";
+		const isShopMode = viewMode === "shop";
 
 		return (
 			<div className="mb-6">
@@ -197,11 +262,12 @@ export default function ShoppingList({ planId }: { planId: number }) {
 									{isShopMode && (
 										<a
 											href={buildRetailerSearchUrl(
-												"tesco",
+												selectedRetailer,
 												normalizeIngredientForSearch(item.name)
 											)}
 											target="_blank"
 											rel="noopener noreferrer"
+											aria-label={`Search ${currentRetailer.name} for ${item.name}`}
 											className="flex-shrink-0 text-xs text-accent underline hover:text-accent/80"
 											onClick={(e) => e.stopPropagation()}
 										>
@@ -281,13 +347,35 @@ export default function ShoppingList({ planId }: { planId: number }) {
 
 				<div className="flex flex-wrap items-center gap-3">
 					<Button
-						variant={viewMode === "shop-tesco" ? "primary" : "outline"}
+						variant={viewMode === "shop" ? "primary" : "outline"}
 						size="sm"
-						onClick={() => setViewMode(viewMode === "shop-tesco" ? "default" : "shop-tesco")}
+						onClick={() => setViewMode(viewMode === "shop" ? "default" : "shop")}
 						disabled={!canExportCsv}
 					>
-						{viewMode === "shop-tesco" ? "Exit Shop Mode" : "Shop at Tesco"}
+						{viewMode === "shop" ? "Exit Shop Mode" : `Shop at ${currentRetailer.name}`}
 					</Button>
+					<div className="flex items-center gap-2">
+						<label htmlFor="supermarket-select" className="text-sm font-medium text-ink">
+							Supermarket
+						</label>
+						<Select
+							id="supermarket-select"
+							value={selectedRetailer}
+							onChange={(e) => {
+								const value = e.target.value;
+								if (isValidRetailerSlug(value)) {
+									handleRetailerChange(value);
+								}
+							}}
+							className="w-auto py-1.5"
+						>
+							{ALL_RETAILERS.map((retailer) => (
+								<option key={retailer.slug} value={retailer.slug}>
+									{retailer.name}
+								</option>
+							))}
+						</Select>
+					</div>
 					{pantryItems.length > 0 && (
 						<label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
 							<input
@@ -301,9 +389,12 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					)}
 				</div>
 
-				{viewMode === "shop-tesco" && totalItems > 0 && (
-					<div className="rounded-md bg-surface px-3 py-2 text-sm text-muted">
-						Progress: {checkedCount} of {totalItems} items checked
+				{viewMode === "shop" && totalItems > 0 && (
+					<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm text-muted">
+						<span>
+							Shopping at <strong className="font-medium text-ink">{currentRetailer.name}</strong>
+						</span>
+						<span>Progress: {checkedCount} of {totalItems} items checked</span>
 					</div>
 				)}
 			</div>

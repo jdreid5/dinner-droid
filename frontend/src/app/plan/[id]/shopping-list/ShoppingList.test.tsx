@@ -1,8 +1,9 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ShoppingList from "./ShoppingList";
 import * as api from "@/lib/api";
+import { RETAILER_STORAGE_KEY } from "@/lib/retailer";
 import type { ShoppingListItem } from "@/app/types/recipe";
 
 vi.mock("@/lib/api");
@@ -18,6 +19,7 @@ const mockItems: ShoppingListItem[] = [
 describe("ShoppingList", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		window.localStorage.clear();
 		vi.mocked(api.getShoppingList).mockResolvedValue({ items: mockItems });
 		
 		Object.defineProperty(global.navigator, "share", {
@@ -183,6 +185,232 @@ describe("ShoppingList", () => {
 			await waitFor(() => {
 				expect(screen.getByText("Progress: 2 of 5 items checked")).toBeInTheDocument();
 			});
+		});
+	});
+
+	describe("Supermarket Picker", () => {
+		it("defaults to Tesco with an accessible labelled select containing all 6 supermarkets", async () => {
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			const select = screen.getByRole("combobox", { name: /Supermarket/i });
+			expect(select).toHaveValue("tesco");
+			expect(screen.getByLabelText(/Supermarket/i)).toBe(select);
+
+			const options = Array.from(select.querySelectorAll("option")).map((o) => ({
+				value: o.value,
+				label: o.textContent,
+			}));
+			expect(options).toEqual([
+				{ value: "tesco", label: "Tesco" },
+				{ value: "sainsburys", label: "Sainsbury's" },
+				{ value: "ocado", label: "Ocado" },
+				{ value: "asda", label: "Asda" },
+				{ value: "morrisons", label: "Morrisons" },
+				{ value: "waitrose", label: "Waitrose" },
+			]);
+			expect(screen.getByRole("button", { name: "Shop at Tesco" })).toBeInTheDocument();
+		});
+
+		it("updates the 'Shop at X' button label when the supermarket changes", async () => {
+			const user = userEvent.setup();
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			const select = screen.getByRole("combobox", { name: /Supermarket/i });
+
+			await user.selectOptions(select, "sainsburys");
+			expect(select).toHaveValue("sainsburys");
+			expect(screen.getByRole("button", { name: "Shop at Sainsbury's" })).toBeInTheDocument();
+
+			await user.selectOptions(select, "waitrose");
+			expect(select).toHaveValue("waitrose");
+			expect(screen.getByRole("button", { name: "Shop at Waitrose" })).toBeInTheDocument();
+		});
+
+		it("updates every item link and shop banner when switching supermarkets in shop mode", async () => {
+			const user = userEvent.setup();
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			const initialLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(initialLinks).toHaveLength(5);
+			expect(initialLinks[0]).toHaveAttribute(
+				"href",
+				"https://www.tesco.com/shop/en-GB/search?query=chicken%20breast"
+			);
+			expect(initialLinks[0]).toHaveAttribute("aria-label", "Search Tesco for chicken breast");
+
+			const select = screen.getByRole("combobox", { name: /Supermarket/i });
+
+			await user.selectOptions(select, "sainsburys");
+			let updatedLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(updatedLinks).toHaveLength(5);
+			expect(updatedLinks[0]).toHaveAttribute(
+				"href",
+				"https://www.sainsburys.co.uk/gol-ui/SearchResults/chicken%20breast"
+			);
+			expect(updatedLinks[1]).toHaveAttribute(
+				"href",
+				"https://www.sainsburys.co.uk/gol-ui/SearchResults/onions"
+			);
+			expect(updatedLinks[4]).toHaveAttribute(
+				"href",
+				"https://www.sainsburys.co.uk/gol-ui/SearchResults/pepper"
+			);
+			expect(updatedLinks[0]).toHaveAttribute("aria-label", "Search Sainsbury's for chicken breast");
+
+			await user.selectOptions(select, "ocado");
+			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(updatedLinks[0]).toHaveAttribute(
+				"href",
+				"https://www.ocado.com/search?q=chicken%20breast"
+			);
+
+			await user.selectOptions(select, "asda");
+			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(updatedLinks[0]).toHaveAttribute(
+				"href",
+				"https://groceries.asda.com/search/chicken%20breast"
+			);
+
+			await user.selectOptions(select, "morrisons");
+			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(updatedLinks[0]).toHaveAttribute(
+				"href",
+				"https://groceries.morrisons.com/search?q=chicken%20breast"
+			);
+
+			await user.selectOptions(select, "waitrose");
+			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(updatedLinks[0]).toHaveAttribute(
+				"href",
+				"https://www.waitrose.com/ecom/shop/search?searchTerm=chicken%20breast"
+			);
+
+			await user.click(screen.getByRole("button", { name: "Exit Shop Mode" }));
+			expect(screen.getByRole("button", { name: "Shop at Waitrose" })).toBeInTheDocument();
+		});
+
+		it("persists the selected supermarket in localStorage and restores it on reload", async () => {
+			const user = userEvent.setup();
+			const { unmount } = render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			const select = screen.getByRole("combobox", { name: /Supermarket/i });
+			await user.selectOptions(select, "ocado");
+
+			expect(window.localStorage.getItem(RETAILER_STORAGE_KEY)).toBe("ocado");
+
+			// Simulate page reload by unmounting and remounting
+			unmount();
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			expect(screen.getByRole("combobox", { name: /Supermarket/i })).toHaveValue("ocado");
+			const shopButton = screen.getByRole("button", { name: "Shop at Ocado" });
+			expect(shopButton).toBeInTheDocument();
+
+			await user.click(shopButton);
+			const searchLinks = screen.getAllByRole("link", { name: /Search/i });
+			expect(searchLinks).toHaveLength(5);
+			expect(searchLinks[0]).toHaveAttribute(
+				"href",
+				"https://www.ocado.com/search?q=chicken%20breast"
+			);
+		});
+
+		it("falls back to Tesco if localStorage contains an invalid value", async () => {
+			window.localStorage.setItem(RETAILER_STORAGE_KEY, "nonexistent-store");
+
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			expect(screen.getByRole("combobox", { name: /Supermarket/i })).toHaveValue("tesco");
+			expect(screen.getByRole("button", { name: "Shop at Tesco" })).toBeInTheDocument();
+		});
+
+		it("still works in-session when localStorage throws", async () => {
+			const getItemSpy = vi
+				.spyOn(Storage.prototype, "getItem")
+				.mockImplementation(() => {
+					throw new Error("Storage disabled");
+				});
+			const setItemSpy = vi
+				.spyOn(Storage.prototype, "setItem")
+				.mockImplementation(() => {
+					throw new Error("Storage disabled");
+				});
+
+			const user = userEvent.setup();
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			const select = screen.getByRole("combobox", { name: /Supermarket/i });
+			expect(select).toHaveValue("tesco");
+
+			await user.selectOptions(select, "morrisons");
+			expect(select).toHaveValue("morrisons");
+			expect(screen.getByRole("button", { name: "Shop at Morrisons" })).toBeInTheDocument();
+
+			getItemSpy.mockRestore();
+			setItemSpy.mockRestore();
+		});
+
+		it("syncs when the preference changes in another tab via storage event", async () => {
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			window.localStorage.setItem(RETAILER_STORAGE_KEY, "asda");
+			act(() => {
+				window.dispatchEvent(
+					new StorageEvent("storage", { key: RETAILER_STORAGE_KEY, newValue: "asda" })
+				);
+			});
+
+			expect(screen.getByRole("combobox", { name: /Supermarket/i })).toHaveValue("asda");
+			expect(screen.getByRole("button", { name: "Shop at Asda" })).toBeInTheDocument();
+		});
+
+		it("is keyboard focusable via Tab", async () => {
+			const user = userEvent.setup();
+			render(<ShoppingList planId={1} />);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			const select = screen.getByRole("combobox", { name: /Supermarket/i });
+			const shopButton = screen.getByRole("button", { name: "Shop at Tesco" });
+			shopButton.focus();
+			await user.tab();
+			expect(select).toHaveFocus();
 		});
 	});
 
