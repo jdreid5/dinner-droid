@@ -1,0 +1,113 @@
+/**
+ * Frontend retailer utilities for UK supermarket integration
+ */
+
+export type RetailerSlug = "tesco" | "sainsburys" | "ocado" | "asda" | "morrisons" | "waitrose";
+
+export interface RetailerConfig {
+	slug: RetailerSlug;
+	name: string;
+	searchUrlTemplate: string;
+}
+
+/**
+ * UK Supermarket retailer configurations
+ * 
+ * Note: Only Tesco's URL format has been verified as of Dec 2026.
+ * Other formats are placeholders for future implementation.
+ */
+export const RETAILERS: Record<RetailerSlug, RetailerConfig> = {
+	tesco: {
+		slug: "tesco",
+		name: "Tesco",
+		searchUrlTemplate: "https://www.tesco.com/shop/en-GB/search?query={query}",
+	},
+	sainsburys: {
+		slug: "sainsburys",
+		name: "Sainsbury's",
+		searchUrlTemplate: "https://www.sainsburys.co.uk/shop/SearchDisplay?searchTerm={query}",
+	},
+	ocado: {
+		slug: "ocado",
+		name: "Ocado",
+		searchUrlTemplate: "https://www.ocado.com/search?entry={query}",
+	},
+	asda: {
+		slug: "asda",
+		name: "Asda",
+		searchUrlTemplate: "https://groceries.asda.com/search/{query}",
+	},
+	morrisons: {
+		slug: "morrisons",
+		name: "Morrisons",
+		searchUrlTemplate: "https://groceries.morrisons.com/search?entry={query}",
+	},
+	waitrose: {
+		slug: "waitrose",
+		name: "Waitrose",
+		searchUrlTemplate: "https://www.waitrose.com/ecom/shop/search?&searchTerm={query}",
+	},
+};
+
+/**
+ * Build a search URL for a specific retailer
+ */
+export function buildRetailerSearchUrl(
+	retailerSlug: RetailerSlug,
+	searchTerm: string
+): string {
+	const retailer = RETAILERS[retailerSlug];
+	if (!retailer) {
+		throw new Error(`Unknown retailer: ${retailerSlug}`);
+	}
+
+	const encodedQuery = encodeURIComponent(searchTerm.trim());
+	return retailer.searchUrlTemplate.replace("{query}", encodedQuery);
+}
+
+/**
+ * Normalize an ingredient name for retailer search
+ * Simplified version for frontend use
+ */
+export function normalizeIngredientForSearch(name: string): string {
+	if (!name || typeof name !== "string") {
+		return "";
+	}
+
+	let normalized = name
+		.toLowerCase()
+		.trim()
+		// Remove content in parentheses
+		.replace(/\([^)]*\)/g, "")
+		// Remove quantities with optional units at the start
+		.replace(/^[\d\s/.]+[a-z]{0,2}\s+/, "")
+		.replace(/^\d+\s*/, "")
+		// Handle prep instructions after commas
+		.replace(/,\s+.*?(chopped|diced|sliced|minced|crushed|grated|shredded|cubed).*?$/, "")
+		// Replace remaining commas with spaces
+		.replace(/,\s+/g, " ")
+		// Remove trailing punctuation
+		.replace(/[;.!?]+$/, "")
+		.trim();
+
+	// Common patterns
+	normalized = normalized
+		.replace(/^(tin|can|jar|bottle|pack|packet|bag|box)\s+of\s+/, "")
+		.trim();
+
+	// Remove prep words from the start
+	const prepWords = [
+		"large", "medium", "small", "whole", "fresh", "frozen", "dried",
+		"ripe", "firm", "soft", "good", "quality", "chopped", "diced",
+		"sliced", "minced", "crushed", "grated", "shredded", "cubed",
+		"peeled", "trimmed", "deseeded", "cored", "boneless", "skinned",
+		"cooked", "uncooked", "raw", "toasted", "optional",
+	];
+
+	const words = normalized.split(/\s+/);
+	while (words.length > 0 && prepWords.includes(words[0])) {
+		words.shift();
+	}
+
+	return words.join(" ").trim() || name.toLowerCase().trim();
+}

@@ -4,6 +4,7 @@ import { useState, useEffect, useCallback } from "react";
 import type { ShoppingListItem } from "@/app/types/recipe";
 import { getShoppingList } from "@/lib/api";
 import { Button, Input, SectionHeading } from "@/app/components/ui";
+import { buildRetailerSearchUrl, normalizeIngredientForSearch, type RetailerSlug } from "@/lib/retailer";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
 const MIN_PORTIONS = 1;
@@ -49,12 +50,16 @@ function buildShoppingListCsv(
 		.join("\r\n")}\r\n`;
 }
 
+type ViewMode = "default" | "shop-tesco";
+
 export default function ShoppingList({ planId }: { planId: number }) {
 	const [portions, setPortions] = useState(2);
 	const [items, setItems] = useState<ShoppingListItem[]>([]);
 	const [checked, setChecked] = useState<Set<string>>(new Set());
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+	const [viewMode, setViewMode] = useState<ViewMode>("default");
+	const [hidePantry, setHidePantry] = useState(false);
 
 	const fetchList = useCallback(async (p: number) => {
 		setLoading(true);
@@ -119,8 +124,58 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		URL.revokeObjectURL(url);
 	};
 
+	const buildPlainTextList = (): string => {
+		const lines: string[] = [`Shopping List - ${portions} portions`, ""];
+		
+		if (shoppingItems.length > 0) {
+			shoppingItems.forEach(item => {
+				lines.push(`• ${formatQty(item)}`);
+			});
+		}
+
+		if (pantryItems.length > 0) {
+			lines.push("", "Pantry Items:");
+			pantryItems.forEach(item => {
+				lines.push(`• ${item.name}`);
+			});
+		}
+
+		return lines.join("\n");
+	};
+
+	const handleCopyText = async () => {
+		const text = buildPlainTextList();
+		try {
+			await navigator.clipboard.writeText(text);
+		} catch (err) {
+			console.error("Failed to copy:", err);
+		}
+	};
+
+	const handleShare = async () => {
+		const text = buildPlainTextList();
+		if (navigator.share) {
+			try {
+				await navigator.share({
+					title: `Shopping List - Plan ${planId}`,
+					text: text,
+				});
+			} catch (err) {
+				// User cancelled or error
+				console.error("Share failed:", err);
+			}
+		} else {
+			await handleCopyText();
+		}
+	};
+
+	const canShare = typeof navigator !== "undefined" && "share" in navigator;
+
 	const renderSection = (title: string, sectionItems: ShoppingListItem[]) => {
 		if (sectionItems.length === 0) return null;
+
+		const isShopMode = viewMode === "shop-tesco";
+
 		return (
 			<div className="mb-6">
 				{title && <SectionHeading as="h2" className="mb-3">{title}</SectionHeading>}
@@ -128,6 +183,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					{sectionItems.map((item) => {
 						const key = itemKey(item);
 						const isChecked = checked.has(key);
+						
 						return (
 							<li key={key}>
 								<label
@@ -139,15 +195,29 @@ export default function ShoppingList({ planId }: { planId: number }) {
 										type="checkbox"
 										checked={isChecked}
 										onChange={() => toggleItem(key)}
-										className="h-4 w-4 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+										className="h-4 w-4 flex-shrink-0 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 									/>
 									<span
-										className={`text-sm text-ink ${
+										className={`flex-1 text-sm text-ink ${
 											isChecked ? "line-through" : ""
 										}`}
 									>
 										{formatQty(item)}
 									</span>
+									{isShopMode && (
+										<a
+											href={buildRetailerSearchUrl(
+												"tesco",
+												normalizeIngredientForSearch(item.name)
+											)}
+											target="_blank"
+											rel="noopener noreferrer"
+											className="flex-shrink-0 text-xs text-accent underline hover:text-accent/80"
+											onClick={(e) => e.stopPropagation()}
+										>
+											Search
+										</a>
+									)}
 								</label>
 							</li>
 						);
@@ -157,9 +227,15 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		);
 	};
 
+	const totalItems = shoppingItems.length + (hidePantry ? 0 : pantryItems.length);
+	const checkedCount = Array.from(checked).filter(key => {
+		const item = items.find(i => itemKey(i) === key);
+		return item && (!hidePantry || !item.isPantry);
+	}).length;
+
 	return (
 		<div>
-			<div className="mb-6 flex flex-wrap items-center gap-3">
+			<div className="mb-6 space-y-3">
 				<div className="flex flex-wrap items-center gap-3">
 					<div className="flex items-center gap-2">
 						<label htmlFor="portions" className="text-sm font-medium text-ink">
@@ -207,7 +283,43 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					>
 						Export CSV
 					</Button>
+					<Button
+						variant="outline"
+						size="sm"
+						onClick={canShare ? handleShare : handleCopyText}
+						disabled={!canExportCsv}
+					>
+						{canShare ? "Share" : "Copy"}
+					</Button>
 				</div>
+
+				<div className="flex flex-wrap items-center gap-3">
+					<Button
+						variant={viewMode === "shop-tesco" ? "primary" : "outline"}
+						size="sm"
+						onClick={() => setViewMode(viewMode === "shop-tesco" ? "default" : "shop-tesco")}
+						disabled={!canExportCsv}
+					>
+						{viewMode === "shop-tesco" ? "Exit Shop Mode" : "Shop at Tesco"}
+					</Button>
+					{pantryItems.length > 0 && (
+						<label className="flex cursor-pointer items-center gap-2 text-sm text-ink">
+							<input
+								type="checkbox"
+								checked={hidePantry}
+								onChange={(e) => setHidePantry(e.target.checked)}
+								className="h-4 w-4 rounded border-border accent-accent"
+							/>
+							<span>Hide pantry items</span>
+						</label>
+					)}
+				</div>
+
+				{viewMode === "shop-tesco" && totalItems > 0 && (
+					<div className="rounded-md bg-surface px-3 py-2 text-sm text-muted">
+						Progress: {checkedCount} of {totalItems} items checked
+					</div>
+				)}
 			</div>
 
 			{loading && (
@@ -227,7 +339,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 			{!loading && !error && items.length > 0 && (
 				<>
 					{renderSection("", shoppingItems)}
-					{renderSection("Pantry Ingredients", pantryItems)}
+					{!hidePantry && renderSection("Pantry Ingredients", pantryItems)}
 				</>
 			)}
 		</div>
