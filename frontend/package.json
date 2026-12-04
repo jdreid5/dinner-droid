@@ -29,7 +29,7 @@
     "@vitest/ui": "^5.1.2",
     "babel-plugin-react-compiler": "1.0.0",
     "baseline-browser-mapping": "^2.11.41",
-    "eslint": "^9",
+    "eslint": "^10",
     "eslint-config-next": "16.4.6",
     "jsdom": "^31.0.1",
     "tailwindcss": "^4",
