@@ -22,7 +22,7 @@ COPY prisma ./prisma
 # DATABASE_URL is only needed so Prisma can parse the schema during generate.
 RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate
 
-COPY tsconfig.json server.ts auth.ts ./
+COPY tsconfig.json server.ts auth.ts import.ts ./
 COPY search ./search
 RUN npx tsc
 

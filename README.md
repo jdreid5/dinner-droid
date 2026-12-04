@@ -108,6 +108,7 @@ Configure the following environment variables as appropriate for your environmen
 | `TYPESENSE_PORT` | Typesense server port |
 | `TYPESENSE_PROTOCOL` | Protocol used to connect to Typesense |
 | `TYPESENSE_API_KEY` | API key for authenticating with Typesense (also used by the Typesense container) |
+| `IMPORT_API_KEY` | Shared secret (`Authorization: Bearer`) required for `POST /api/import` (endpoint is disabled when unset) |
 
 ### Frontend (`frontend/.env.local` / Vercel)
 
