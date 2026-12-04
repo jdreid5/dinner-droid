@@ -43,5 +43,5 @@
 
 	"esModuleInterop": true,
   },
-  "include": ["server.ts", "auth.ts", "search/**/*.ts"]
+  "include": ["server.ts", "auth.ts", "import.ts", "search/**/*.ts"]
 }
