@@ -1,5 +1,7 @@
 # Dinner Droid
 
+[![Tests](https://github.com/jdreid5/dinner-droid/actions/workflows/test.yml/badge.svg)](https://github.com/jdreid5/dinner-droid/actions/workflows/test.yml)
+
 A personal recipe-management app inspired by Gousto.  
 This project includes:
 
