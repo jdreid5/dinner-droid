@@ -7,13 +7,11 @@ npm-debug.log*
 **/.env
 **/.env.*
 
-# Local SQLite databases
-**/*.db
+# Local SQLite journal files (do not exclude prisma/dev.db, which is optionally
+# bundled as seed.db by the Dockerfile)
 **/*.db-journal
 **/*.db-shm
 **/*.db-wal
-**/*.sqlite
-**/*.sqlite3
 
 # Tests and test configuration
 **/*.test.*
