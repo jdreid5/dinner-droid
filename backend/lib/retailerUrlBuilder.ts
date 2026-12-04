@@ -14,11 +14,8 @@ export interface RetailerConfig {
 }
 
 /**
- * UK Supermarket retailer configurations
- * 
- * Note: Search URL formats are based on publicly accessible URLs and may change.
- * Only Tesco's format has been verified as of Dec 2026. Other formats are
- * placeholders for future implementation and should be verified before use.
+ * UK supermarket retailer configurations with verified search URL templates.
+ * Kept in parity with `frontend/src/lib/retailer.ts` (enforced by tests).
  */
 export const RETAILERS: Record<RetailerSlug, RetailerConfig> = {
 	tesco: {
@@ -29,32 +26,27 @@ export const RETAILERS: Record<RetailerSlug, RetailerConfig> = {
 	sainsburys: {
 		slug: "sainsburys",
 		name: "Sainsbury's",
-		// TODO: Verify URL format - placeholder based on expected pattern
-		searchUrlTemplate: "https://www.sainsburys.co.uk/shop/SearchDisplay?searchTerm={query}",
+		searchUrlTemplate: "https://www.sainsburys.co.uk/gol-ui/SearchResults/{query}",
 	},
 	ocado: {
 		slug: "ocado",
 		name: "Ocado",
-		// TODO: Verify URL format - placeholder based on expected pattern
-		searchUrlTemplate: "https://www.ocado.com/search?entry={query}",
+		searchUrlTemplate: "https://www.ocado.com/search?q={query}",
 	},
 	asda: {
 		slug: "asda",
 		name: "Asda",
-		// TODO: Verify URL format - placeholder based on expected pattern
 		searchUrlTemplate: "https://groceries.asda.com/search/{query}",
 	},
 	morrisons: {
 		slug: "morrisons",
 		name: "Morrisons",
-		// TODO: Verify URL format - placeholder based on expected pattern
-		searchUrlTemplate: "https://groceries.morrisons.com/search?entry={query}",
+		searchUrlTemplate: "https://groceries.morrisons.com/search?q={query}",
 	},
 	waitrose: {
 		slug: "waitrose",
 		name: "Waitrose",
-		// TODO: Verify URL format - placeholder based on expected pattern
-		searchUrlTemplate: "https://www.waitrose.com/ecom/shop/search?&searchTerm={query}",
+		searchUrlTemplate: "https://www.waitrose.com/ecom/shop/search?searchTerm={query}",
 	},
 };
 
@@ -108,5 +100,5 @@ export function getAllRetailers(): RetailerConfig[] {
  * @returns True if valid retailer
  */
 export function isValidRetailerSlug(slug: string): slug is RetailerSlug {
-	return slug in RETAILERS;
+	return Object.prototype.hasOwnProperty.call(RETAILERS, slug);
 }

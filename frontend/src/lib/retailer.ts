@@ -10,11 +10,12 @@ export interface RetailerConfig {
 	searchUrlTemplate: string;
 }
 
+export const DEFAULT_RETAILER: RetailerSlug = "tesco";
+export const RETAILER_STORAGE_KEY = "dd_preferred_retailer";
+
 /**
- * UK Supermarket retailer configurations
- * 
- * Note: Only Tesco's URL format has been verified as of Dec 2026.
- * Other formats are placeholders for future implementation.
+ * UK supermarket retailer configurations with verified search URL templates.
+ * Kept in parity with `backend/lib/retailerUrlBuilder.ts` (enforced by tests).
  */
 export const RETAILERS: Record<RetailerSlug, RetailerConfig> = {
 	tesco: {
@@ -25,12 +26,12 @@ export const RETAILERS: Record<RetailerSlug, RetailerConfig> = {
 	sainsburys: {
 		slug: "sainsburys",
 		name: "Sainsbury's",
-		searchUrlTemplate: "https://www.sainsburys.co.uk/shop/SearchDisplay?searchTerm={query}",
+		searchUrlTemplate: "https://www.sainsburys.co.uk/gol-ui/SearchResults/{query}",
 	},
 	ocado: {
 		slug: "ocado",
 		name: "Ocado",
-		searchUrlTemplate: "https://www.ocado.com/search?entry={query}",
+		searchUrlTemplate: "https://www.ocado.com/search?q={query}",
 	},
 	asda: {
 		slug: "asda",
@@ -40,14 +41,28 @@ export const RETAILERS: Record<RetailerSlug, RetailerConfig> = {
 	morrisons: {
 		slug: "morrisons",
 		name: "Morrisons",
-		searchUrlTemplate: "https://groceries.morrisons.com/search?entry={query}",
+		searchUrlTemplate: "https://groceries.morrisons.com/search?q={query}",
 	},
 	waitrose: {
 		slug: "waitrose",
 		name: "Waitrose",
-		searchUrlTemplate: "https://www.waitrose.com/ecom/shop/search?&searchTerm={query}",
+		searchUrlTemplate: "https://www.waitrose.com/ecom/shop/search?searchTerm={query}",
 	},
 };
+
+/**
+ * Get all available retailers in display order
+ */
+export function getAllRetailers(): RetailerConfig[] {
+	return Object.values(RETAILERS);
+}
+
+/**
+ * Check if a string is a valid retailer slug
+ */
+export function isValidRetailerSlug(slug: string): slug is RetailerSlug {
+	return Object.prototype.hasOwnProperty.call(RETAILERS, slug);
+}
 
 /**
  * Build a search URL for a specific retailer

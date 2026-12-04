@@ -5,17 +5,98 @@ import {
 	getAllRetailers,
 	isValidRetailerSlug,
 	RETAILERS,
+	type RetailerSlug,
 } from "./retailerUrlBuilder";
+import {
+	RETAILERS as FRONTEND_RETAILERS,
+	buildRetailerSearchUrl as buildFrontendRetailerSearchUrl,
+} from "../../frontend/src/lib/retailer";
+
+const EXPECTED_URLS_BY_RETAILER: Record<
+	RetailerSlug,
+	{
+		name: string;
+		template: string;
+		spaces: string;
+		ampersand: string;
+		apostrophe: string;
+		nonAscii: string;
+	}
+> = {
+	tesco: {
+		name: "Tesco",
+		template: "https://www.tesco.com/shop/en-GB/search?query={query}",
+		spaces: "https://www.tesco.com/shop/en-GB/search?query=chicken%20breast",
+		ampersand: "https://www.tesco.com/shop/en-GB/search?query=salt%20%26%20pepper",
+		apostrophe: "https://www.tesco.com/shop/en-GB/search?query=bird's%20eye%20chilli",
+		nonAscii: "https://www.tesco.com/shop/en-GB/search?query=cr%C3%A8me%20fra%C3%AEche",
+	},
+	sainsburys: {
+		name: "Sainsbury's",
+		template: "https://www.sainsburys.co.uk/gol-ui/SearchResults/{query}",
+		spaces: "https://www.sainsburys.co.uk/gol-ui/SearchResults/chicken%20breast",
+		ampersand: "https://www.sainsburys.co.uk/gol-ui/SearchResults/salt%20%26%20pepper",
+		apostrophe: "https://www.sainsburys.co.uk/gol-ui/SearchResults/bird's%20eye%20chilli",
+		nonAscii: "https://www.sainsburys.co.uk/gol-ui/SearchResults/cr%C3%A8me%20fra%C3%AEche",
+	},
+	ocado: {
+		name: "Ocado",
+		template: "https://www.ocado.com/search?q={query}",
+		spaces: "https://www.ocado.com/search?q=chicken%20breast",
+		ampersand: "https://www.ocado.com/search?q=salt%20%26%20pepper",
+		apostrophe: "https://www.ocado.com/search?q=bird's%20eye%20chilli",
+		nonAscii: "https://www.ocado.com/search?q=cr%C3%A8me%20fra%C3%AEche",
+	},
+	asda: {
+		name: "Asda",
+		template: "https://groceries.asda.com/search/{query}",
+		spaces: "https://groceries.asda.com/search/chicken%20breast",
+		ampersand: "https://groceries.asda.com/search/salt%20%26%20pepper",
+		apostrophe: "https://groceries.asda.com/search/bird's%20eye%20chilli",
+		nonAscii: "https://groceries.asda.com/search/cr%C3%A8me%20fra%C3%AEche",
+	},
+	morrisons: {
+		name: "Morrisons",
+		template: "https://groceries.morrisons.com/search?q={query}",
+		spaces: "https://groceries.morrisons.com/search?q=chicken%20breast",
+		ampersand: "https://groceries.morrisons.com/search?q=salt%20%26%20pepper",
+		apostrophe: "https://groceries.morrisons.com/search?q=bird's%20eye%20chilli",
+		nonAscii: "https://groceries.morrisons.com/search?q=cr%C3%A8me%20fra%C3%AEche",
+	},
+	waitrose: {
+		name: "Waitrose",
+		template: "https://www.waitrose.com/ecom/shop/search?searchTerm={query}",
+		spaces: "https://www.waitrose.com/ecom/shop/search?searchTerm=chicken%20breast",
+		ampersand: "https://www.waitrose.com/ecom/shop/search?searchTerm=salt%20%26%20pepper",
+		apostrophe: "https://www.waitrose.com/ecom/shop/search?searchTerm=bird's%20eye%20chilli",
+		nonAscii: "https://www.waitrose.com/ecom/shop/search?searchTerm=cr%C3%A8me%20fra%C3%AEche",
+	},
+};
+
+const ALL_SLUGS = Object.keys(EXPECTED_URLS_BY_RETAILER) as RetailerSlug[];
 
 describe("buildRetailerSearchUrl", () => {
-	it("builds correct Tesco search URL", () => {
-		const url = buildRetailerSearchUrl("tesco", "chicken breast");
-		expect(url).toBe("https://www.tesco.com/shop/en-GB/search?query=chicken%20breast");
-	});
+	describe.each(ALL_SLUGS)("for %s", (slug) => {
+		const expected = EXPECTED_URLS_BY_RETAILER[slug];
 
-	it("URL-encodes special characters", () => {
-		const url = buildRetailerSearchUrl("tesco", "salt & pepper");
-		expect(url).toContain("salt%20%26%20pepper");
+		it("encodes spaces", () => {
+			expect(buildRetailerSearchUrl(slug, "chicken breast")).toBe(expected.spaces);
+		});
+
+		it("encodes ampersands", () => {
+			expect(buildRetailerSearchUrl(slug, "salt & pepper")).toBe(expected.ampersand);
+		});
+
+		it("handles apostrophes", () => {
+			expect(buildRetailerSearchUrl(slug, "bird's eye chilli")).toBe(expected.apostrophe);
+		});
+
+		it("encodes non-ASCII characters", () => {
+			expect(buildRetailerSearchUrl(slug, "crème fraîche")).toBe(expected.nonAscii);
+			expect(buildRetailerSearchUrl(slug, "jalapeño")).toBe(
+				expected.template.replace("{query}", "jalape%C3%B1o")
+			);
+		});
 	});
 
 	it("handles empty search terms", () => {
@@ -29,18 +110,9 @@ describe("buildRetailerSearchUrl", () => {
 	});
 
 	it("throws error for unknown retailer", () => {
-		expect(() => buildRetailerSearchUrl("unknown" as any, "test")).toThrow(
+		expect(() => buildRetailerSearchUrl("unknown" as RetailerSlug, "test")).toThrow(
 			"Unknown retailer: unknown"
 		);
-	});
-
-	it("builds URLs for all defined retailers", () => {
-		const retailers = getAllRetailers();
-		retailers.forEach(retailer => {
-			const url = buildRetailerSearchUrl(retailer.slug, "test");
-			expect(url).toContain("test");
-			expect(url).toMatch(/^https?:\/\//);
-		});
 	});
 });
 
@@ -54,17 +126,14 @@ describe("getRetailerConfig", () => {
 	});
 
 	it("returns undefined for invalid retailer", () => {
-		const config = getRetailerConfig("invalid" as any);
+		const config = getRetailerConfig("invalid" as RetailerSlug);
 		expect(config).toBeUndefined();
 	});
 
 	it("returns all expected UK retailers", () => {
-		expect(getRetailerConfig("tesco")).toBeDefined();
-		expect(getRetailerConfig("sainsburys")).toBeDefined();
-		expect(getRetailerConfig("ocado")).toBeDefined();
-		expect(getRetailerConfig("asda")).toBeDefined();
-		expect(getRetailerConfig("morrisons")).toBeDefined();
-		expect(getRetailerConfig("waitrose")).toBeDefined();
+		for (const slug of ALL_SLUGS) {
+			expect(getRetailerConfig(slug)).toBeDefined();
+		}
 	});
 });
 
@@ -72,19 +141,18 @@ describe("getAllRetailers", () => {
 	it("returns array of all retailer configs", () => {
 		const retailers = getAllRetailers();
 		expect(Array.isArray(retailers)).toBe(true);
-		expect(retailers.length).toBeGreaterThan(0);
+		expect(retailers).toHaveLength(6);
 	});
 
-	it("includes Tesco", () => {
+	it("includes Tesco first as default", () => {
 		const retailers = getAllRetailers();
-		const tesco = retailers.find(r => r.slug === "tesco");
-		expect(tesco).toBeDefined();
-		expect(tesco?.name).toBe("Tesco");
+		expect(retailers[0]?.slug).toBe("tesco");
+		expect(retailers[0]?.name).toBe("Tesco");
 	});
 
 	it("all retailers have required properties", () => {
 		const retailers = getAllRetailers();
-		retailers.forEach(retailer => {
+		retailers.forEach((retailer) => {
 			expect(retailer.slug).toBeDefined();
 			expect(retailer.name).toBeDefined();
 			expect(retailer.searchUrlTemplate).toBeDefined();
@@ -94,38 +162,61 @@ describe("getAllRetailers", () => {
 });
 
 describe("isValidRetailerSlug", () => {
-	it("returns true for valid retailer slugs", () => {
-		expect(isValidRetailerSlug("tesco")).toBe(true);
-		expect(isValidRetailerSlug("sainsburys")).toBe(true);
-		expect(isValidRetailerSlug("ocado")).toBe(true);
+	it("returns true for all valid retailer slugs", () => {
+		for (const slug of ALL_SLUGS) {
+			expect(isValidRetailerSlug(slug)).toBe(true);
+		}
 	});
 
-	it("returns false for invalid slugs", () => {
+	it("returns false for invalid slugs and prototype keys", () => {
 		expect(isValidRetailerSlug("invalid")).toBe(false);
 		expect(isValidRetailerSlug("")).toBe(false);
 		expect(isValidRetailerSlug("TESCO")).toBe(false);
+		expect(isValidRetailerSlug("toString")).toBe(false);
+		expect(isValidRetailerSlug("constructor")).toBe(false);
 	});
 });
 
 describe("RETAILERS constant", () => {
-	it("Tesco has verified URL format", () => {
-		expect(RETAILERS.tesco.searchUrlTemplate).toBe(
-			"https://www.tesco.com/shop/en-GB/search?query={query}"
-		);
+	it("has verified URL templates and names for all 6 retailers", () => {
+		for (const slug of ALL_SLUGS) {
+			expect(RETAILERS[slug].slug).toBe(slug);
+			expect(RETAILERS[slug].name).toBe(EXPECTED_URLS_BY_RETAILER[slug].name);
+			expect(RETAILERS[slug].searchUrlTemplate).toBe(
+				EXPECTED_URLS_BY_RETAILER[slug].template
+			);
+		}
 	});
 
 	it("all retailer URLs contain {query} placeholder", () => {
-		Object.values(RETAILERS).forEach(retailer => {
+		Object.values(RETAILERS).forEach((retailer) => {
 			expect(retailer.searchUrlTemplate).toContain("{query}");
 		});
 	});
+});
 
-	it("all retailer names are properly capitalized", () => {
-		expect(RETAILERS.tesco.name).toBe("Tesco");
-		expect(RETAILERS.sainsburys.name).toBe("Sainsbury's");
-		expect(RETAILERS.ocado.name).toBe("Ocado");
-		expect(RETAILERS.asda.name).toBe("Asda");
-		expect(RETAILERS.morrisons.name).toBe("Morrisons");
-		expect(RETAILERS.waitrose.name).toBe("Waitrose");
+describe("backend/frontend retailer parity", () => {
+	it("has identical RETAILERS table in backend and frontend", () => {
+		expect(Object.keys(RETAILERS)).toEqual(Object.keys(FRONTEND_RETAILERS));
+		expect(RETAILERS).toEqual(FRONTEND_RETAILERS);
+	});
+
+	it("builds identical search URLs in backend and frontend for every retailer", () => {
+		const queries = [
+			"chicken breast",
+			"salt & pepper",
+			"bird's eye chilli",
+			"jalapeño",
+			"crème fraîche",
+			"  onions  ",
+			"",
+		];
+		for (const slug of ALL_SLUGS) {
+			for (const query of queries) {
+				expect(buildRetailerSearchUrl(slug, query)).toBe(
+					buildFrontendRetailerSearchUrl(slug, query)
+				);
+			}
+		}
 	});
 });
