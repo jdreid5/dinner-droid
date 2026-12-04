@@ -2,14 +2,14 @@ import "dotenv/config";
 import { PrismaClient } from "@prisma/client";
 import { ensureRecipeCollection, RECIPE_COLLECTION } from "./recipeCollection";
 import { toRecipeDocument } from "./recipeDocument";
-import { getTypesenseClient } from "./typesenseClient";
+import { getTypesenseAdminClient } from "./typesenseClient";
 
 const BATCH_SIZE = 500;
 const prisma = new PrismaClient();
 
 async function reindexAll(): Promise<void> {
 	await ensureRecipeCollection();
-	const client = getTypesenseClient();
+	const client = getTypesenseAdminClient();
 
 	let cursor: number | undefined;
 	let total = 0;

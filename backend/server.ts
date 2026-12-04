@@ -1,5 +1,5 @@
 import "dotenv/config";
-import express, { Request, Response } from "express";
+import express, { Express, Request, Response } from "express";
 import cors from "cors";
 import cookieParser from "cookie-parser";
 import { PrismaClient } from "@prisma/client";
@@ -16,25 +16,142 @@ import { indexRecipeSafe } from "./search/indexRecipe";
 import { searchRecipes } from "./search/searchRecipes";
 import { createImportRouter } from "./import";
 
-const app = express();
-const prisma = new PrismaClient();
-const authenticate = createAuthMiddleware(prisma);
+export const PLACEHOLDER_FRONTEND_ORIGIN = "https://your-frontend.example.com";
+const DEFAULT_DEV_FRONTEND_ORIGIN = "http://localhost:3000";
 
-const FRONTEND_ORIGIN = process.env.FRONTEND_ORIGIN || "http://localhost:3000";
+export const MIN_RECIPE_LIMIT = 1;
+export const MAX_RECIPE_LIMIT = 100;
+export const DEFAULT_RECIPE_LIMIT = 16;
+export const MAX_PLAN_RECIPES = 50;
 
-// Behind Fly.io's proxy: trust X-Forwarded-* so secure cookies and req.ip work.
-if (process.env.NODE_ENV === "production") {
-	app.set("trust proxy", 1);
+export function resolveFrontendOrigin(env: NodeJS.ProcessEnv = process.env): string {
+	const raw = env.FRONTEND_ORIGIN?.trim();
+	const isProd = env.NODE_ENV === "production";
+
+	if (!raw) {
+		if (isProd) {
+			throw new Error("FRONTEND_ORIGIN must be set in production");
+		}
+		return DEFAULT_DEV_FRONTEND_ORIGIN;
+	}
+
+	if (isProd) {
+		const normalized = raw.replace(/\/+$/, "").toLowerCase();
+		if (normalized === PLACEHOLDER_FRONTEND_ORIGIN) {
+			throw new Error(
+				`FRONTEND_ORIGIN must not use the placeholder value (${PLACEHOLDER_FRONTEND_ORIGIN}) in production`,
+			);
+		}
+
+		let parsed: URL;
+		try {
+			parsed = new URL(raw);
+		} catch {
+			throw new Error("FRONTEND_ORIGIN must be a single valid http(s) origin in production");
+		}
+
+		if ((parsed.protocol !== "http:" && parsed.protocol !== "https:") || parsed.origin !== raw) {
+			throw new Error(
+				"FRONTEND_ORIGIN must be a single exact origin without a path or trailing slash in production",
+			);
+		}
+	}
+
+	return raw;
 }
 
-app.use(cors({ origin: FRONTEND_ORIGIN, credentials: true }));
-app.use(cookieParser());
+export function parseRecipeLimit(raw: unknown): number {
+	if (raw === undefined || raw === null) return DEFAULT_RECIPE_LIMIT;
+	if (typeof raw !== "string" && typeof raw !== "number") return DEFAULT_RECIPE_LIMIT;
+	if (typeof raw === "string" && raw.trim() === "") return DEFAULT_RECIPE_LIMIT;
 
-// Mount /api/import before the global JSON body parser so it enforces shared-secret auth
-// before parsing and applies its own stricter body-size limit.
-app.use("/api/import", createImportRouter({ prisma, indexRecipeSafe }));
+	const parsed = Number(raw);
+	if (!Number.isFinite(parsed)) return DEFAULT_RECIPE_LIMIT;
 
-app.use(express.json({ limit: "2mb" }));
+	return Math.min(MAX_RECIPE_LIMIT, Math.max(MIN_RECIPE_LIMIT, Math.trunc(parsed)));
+}
+
+export function parseSearchTerm(raw: unknown): string {
+	if (typeof raw !== "string") return "";
+	return raw.trim();
+}
+
+export type CreatePlanValidationResult =
+	| { ok: true; recipeIds: number[]; startsOn: Date; notes: string | null }
+	| { ok: false; error: string };
+
+const ISO_DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
+
+export function validateCreatePlanBody(body: unknown): CreatePlanValidationResult {
+	if (!body || typeof body !== "object" || Array.isArray(body)) {
+		return { ok: false, error: "recipeIds is required (non-empty array of positive integers)" };
+	}
+
+	const b = body as Record<string, unknown>;
+
+	if (!Array.isArray(b.recipeIds) || b.recipeIds.length === 0) {
+		return { ok: false, error: "recipeIds is required (non-empty array of positive integers)" };
+	}
+
+	if (b.recipeIds.length > MAX_PLAN_RECIPES) {
+		return { ok: false, error: `recipeIds cannot exceed ${MAX_PLAN_RECIPES} items` };
+	}
+
+	const recipeIds: number[] = [];
+	const seen = new Set<number>();
+	for (const item of b.recipeIds) {
+		if (typeof item !== "number" || !Number.isSafeInteger(item) || item <= 0) {
+			return { ok: false, error: "recipeIds must contain only positive integers" };
+		}
+		if (seen.has(item)) {
+			return { ok: false, error: "recipeIds must not contain duplicate values" };
+		}
+		seen.add(item);
+		recipeIds.push(item);
+	}
+
+	let startsOn: Date;
+	if (b.startsOn === undefined || b.startsOn === null) {
+		startsOn = new Date();
+	} else if (
+		(typeof b.startsOn === "string" && b.startsOn.trim() !== "") ||
+		(typeof b.startsOn === "number" && Number.isFinite(b.startsOn))
+	) {
+		const rawDate = typeof b.startsOn === "string" ? b.startsOn.trim() : b.startsOn;
+		const parsed = new Date(rawDate);
+		if (Number.isNaN(parsed.getTime())) {
+			return { ok: false, error: "startsOn must be a valid date" };
+		}
+		if (typeof rawDate === "string") {
+			const match = ISO_DATE_ONLY_REGEX.exec(rawDate);
+			if (match) {
+				const year = Number(match[1]);
+				const month = Number(match[2]);
+				const day = Number(match[3]);
+				if (
+					parsed.getUTCFullYear() !== year ||
+					parsed.getUTCMonth() + 1 !== month ||
+					parsed.getUTCDate() !== day
+				) {
+					return { ok: false, error: "startsOn must be a valid date" };
+				}
+			}
+		}
+		startsOn = parsed;
+	} else {
+		return { ok: false, error: "startsOn must be a valid date" };
+	}
+
+	let notes: string | null = null;
+	if (b.notes !== undefined && b.notes !== null) {
+		if (typeof b.notes !== "string") {
+			return { ok: false, error: "notes must be a string" };
+		}
+		notes = b.notes;
+	}
+
+	return { ok: true, recipeIds, startsOn, notes };
+}
 
 // ----- Types -----
 type StepOut = { n: number; body: string };
@@ -46,10 +163,39 @@ type RecipeItemRow = {
 };
 type RecipeTagRow = { tag: { slug: string } };
 
+export interface CreateAppOptions {
+	prisma?: PrismaClient;
+	env?: NodeJS.ProcessEnv;
+	searchRecipesFn?: typeof searchRecipes;
+}
+
+export function createApp(options: CreateAppOptions = {}): Express {
+	const env = options.env ?? process.env;
+	const prisma = options.prisma ?? new PrismaClient();
+	const search = options.searchRecipesFn ?? searchRecipes;
+
+	const frontendOrigin = resolveFrontendOrigin(env);
+	const app = express();
+	const authenticate = createAuthMiddleware(prisma);
+
+	// Behind Fly.io's proxy: trust X-Forwarded-* so secure cookies and req.ip work.
+	if (env.NODE_ENV === "production") {
+		app.set("trust proxy", 1);
+	}
+
+	app.use(cors({ origin: frontendOrigin, credentials: true }));
+	app.use(cookieParser());
+
+	// Mount /api/import before the global JSON body parser so it enforces shared-secret auth
+	// before parsing and applies its own stricter body-size limit.
+	app.use("/api/import", createImportRouter({ prisma, indexRecipeSafe }));
+
+	app.use(express.json({ limit: "2mb" }));
+
 // ----- Routes -----
 app.get("/api/recipes", async (req: Request, res: Response) => {
 	try {
-		const limit = Number(req.query.limit) || 16;
+		const limit = parseRecipeLimit(req.query.limit);
 
 		const randomRecipes = await prisma.$queryRaw<
 			{ id: number; title: string; imageUrl: string | null, cookMinutes: number | null }[]
@@ -66,8 +212,11 @@ app.get("/api/recipes", async (req: Request, res: Response) => {
 
 app.get("/api/searched-recipes", async (req: Request, res: Response) => {
 	try {
-		const searchTerm = String(req.query.searchTerm) || "";
-		const results = await searchRecipes(prisma, searchTerm, { limit: 100 });
+		const searchTerm = parseSearchTerm(req.query.searchTerm);
+		if (!searchTerm) {
+			return res.json([]);
+		}
+		const results = await search(prisma, searchTerm, { limit: 100 });
 		return res.json(results);
 	} catch (err: any) {
 		console.error(err);
@@ -227,21 +376,17 @@ app.get("/api/plans/:id", authenticate, async (req: Request, res: Response) => {
 
 app.post("/api/plans", authenticate, async (req: Request, res: Response) => {
 	try {
-		const b = req.body;
-
-		if (!b || !Array.isArray(b.recipeIds) || b.recipeIds.length === 0) {
-			return res
-				.status(400)
-				.json({ error: "recipeIds is required (non-empty array of numbers)" });
+		const validated = validateCreatePlanBody(req.body);
+		if (!validated.ok) {
+			return res.status(400).json({ error: validated.error });
 		}
 
-		const recipeIds: number[] = b.recipeIds.map(Number);
-		const startsOn = b.startsOn ? new Date(b.startsOn) : new Date();
+		const { recipeIds, startsOn, notes } = validated;
 
 		const plan = await prisma.plan.create({
 			data: {
 				startsOn,
-				notes: b.notes ?? null,
+				notes,
 				ownerId: req.auth!.user.id,
 				items: {
 					create: recipeIds.map((id, i) => ({ recipeId: id, dayIndex: i }))
@@ -273,6 +418,9 @@ app.post("/api/plans", authenticate, async (req: Request, res: Response) => {
 			}))
 		});
 	} catch (err: any) {
+		if (err?.code === "P2003") {
+			return res.status(400).json({ error: "One or more recipeIds do not exist" });
+		}
 		console.error(err);
 		return res
 			.status(500)
@@ -621,8 +769,15 @@ app.get("/api/auth/me", authenticate, async (req: Request, res: Response) => {
 	return res.json({ user: req.auth!.user });
 });
 
-const PORT = Number(process.env.PORT ?? 3001);
-app.listen(PORT, "0.0.0.0", () => {
-	console.log(`Importer API listening on port ${PORT}`);
-	void warnIfSearchIndexEmpty(prisma);
-});
+	return app;
+}
+
+if (require.main === module) {
+	const prisma = new PrismaClient();
+	const app = createApp({ prisma });
+	const PORT = Number(process.env.PORT ?? 3001);
+	app.listen(PORT, "0.0.0.0", () => {
+		console.log(`Importer API listening on port ${PORT}`);
+		void warnIfSearchIndexEmpty(prisma);
+	});
+}

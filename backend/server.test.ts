@@ -1,0 +1,379 @@
+import type { AddressInfo } from "net";
+import type { Server } from "http";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import type { PrismaClient } from "@prisma/client";
+import {
+	createApp,
+	DEFAULT_RECIPE_LIMIT,
+	MAX_PLAN_RECIPES,
+	MAX_RECIPE_LIMIT,
+	MIN_RECIPE_LIMIT,
+	parseRecipeLimit,
+	parseSearchTerm,
+	PLACEHOLDER_FRONTEND_ORIGIN,
+	resolveFrontendOrigin,
+	validateCreatePlanBody,
+} from "./server";
+
+describe("resolveFrontendOrigin", () => {
+	it("defaults to localhost in development when unset", () => {
+		expect(resolveFrontendOrigin({ NODE_ENV: "development" })).toBe("http://localhost:3000");
+		expect(resolveFrontendOrigin({})).toBe("http://localhost:3000");
+	});
+
+	it("accepts a custom origin in development", () => {
+		expect(
+			resolveFrontendOrigin({
+				NODE_ENV: "development",
+				FRONTEND_ORIGIN: "http://localhost:4000",
+			}),
+		).toBe("http://localhost:4000");
+	});
+
+	it("accepts a single valid origin in production", () => {
+		expect(
+			resolveFrontendOrigin({
+				NODE_ENV: "production",
+				FRONTEND_ORIGIN: "https://dinnerdroid.vercel.app",
+			}),
+		).toBe("https://dinnerdroid.vercel.app");
+	});
+
+	it("throws in production when FRONTEND_ORIGIN is missing or blank", () => {
+		expect(() => resolveFrontendOrigin({ NODE_ENV: "production" })).toThrow(
+			/FRONTEND_ORIGIN must be set in production/,
+		);
+		expect(() =>
+			resolveFrontendOrigin({ NODE_ENV: "production", FRONTEND_ORIGIN: "   " }),
+		).toThrow(/FRONTEND_ORIGIN must be set in production/);
+	});
+
+	it("throws in production when FRONTEND_ORIGIN is still the placeholder", () => {
+		expect(() =>
+			resolveFrontendOrigin({
+				NODE_ENV: "production",
+				FRONTEND_ORIGIN: PLACEHOLDER_FRONTEND_ORIGIN,
+			}),
+		).toThrow(/placeholder/);
+		expect(() =>
+			resolveFrontendOrigin({
+				NODE_ENV: "production",
+				FRONTEND_ORIGIN: `${PLACEHOLDER_FRONTEND_ORIGIN}/`,
+			}),
+		).toThrow(/placeholder/);
+	});
+
+	it("throws in production for wildcard, multiple origins, or origins with paths", () => {
+		for (const bad of [
+			"*",
+			"https://dinnerdroid.vercel.app,https://other.example.com",
+			"https://dinnerdroid.vercel.app/",
+			"https://dinnerdroid.vercel.app/recipes",
+			"ftp://dinnerdroid.vercel.app",
+			"not-a-url",
+		]) {
+			expect(() =>
+				resolveFrontendOrigin({ NODE_ENV: "production", FRONTEND_ORIGIN: bad }),
+			).toThrow(/FRONTEND_ORIGIN/);
+		}
+	});
+});
+
+describe("parseRecipeLimit", () => {
+	it("returns default when missing, blank, non-numeric, or non-string", () => {
+		expect(parseRecipeLimit(undefined)).toBe(DEFAULT_RECIPE_LIMIT);
+		expect(parseRecipeLimit("")).toBe(DEFAULT_RECIPE_LIMIT);
+		expect(parseRecipeLimit("   ")).toBe(DEFAULT_RECIPE_LIMIT);
+		expect(parseRecipeLimit("abc")).toBe(DEFAULT_RECIPE_LIMIT);
+		expect(parseRecipeLimit("Infinity")).toBe(DEFAULT_RECIPE_LIMIT);
+		expect(parseRecipeLimit("-Infinity")).toBe(DEFAULT_RECIPE_LIMIT);
+		expect(parseRecipeLimit(["10", "20"])).toBe(DEFAULT_RECIPE_LIMIT);
+	});
+
+	it("clamps negative and zero values to the minimum limit", () => {
+		expect(parseRecipeLimit("-1")).toBe(MIN_RECIPE_LIMIT);
+		expect(parseRecipeLimit("-999")).toBe(MIN_RECIPE_LIMIT);
+		expect(parseRecipeLimit("0")).toBe(MIN_RECIPE_LIMIT);
+	});
+
+	it("clamps values above the maximum limit", () => {
+		expect(parseRecipeLimit("101")).toBe(MAX_RECIPE_LIMIT);
+		expect(parseRecipeLimit("999999")).toBe(MAX_RECIPE_LIMIT);
+	});
+
+	it("accepts valid values and truncates floats", () => {
+		expect(parseRecipeLimit("1")).toBe(1);
+		expect(parseRecipeLimit("25")).toBe(25);
+		expect(parseRecipeLimit("100")).toBe(100);
+		expect(parseRecipeLimit("12.9")).toBe(12);
+	});
+});
+
+describe("parseSearchTerm", () => {
+	it("returns empty string for missing or non-string inputs", () => {
+		expect(parseSearchTerm(undefined)).toBe("");
+		expect(parseSearchTerm(null)).toBe("");
+		expect(parseSearchTerm(["pasta", "curry"])).toBe("");
+		expect(parseSearchTerm({ q: "pasta" })).toBe("");
+		expect(parseSearchTerm("   ")).toBe("");
+	});
+
+	it("trims valid search terms", () => {
+		expect(parseSearchTerm("  pasta  ")).toBe("pasta");
+	});
+});
+
+describe("validateCreatePlanBody", () => {
+	it("rejects missing or empty recipeIds", () => {
+		expect(validateCreatePlanBody(null).ok).toBe(false);
+		expect(validateCreatePlanBody({}).ok).toBe(false);
+		expect(validateCreatePlanBody({ recipeIds: [] }).ok).toBe(false);
+		expect(validateCreatePlanBody({ recipeIds: "1" }).ok).toBe(false);
+	});
+
+	it("rejects non-integer, non-positive, or duplicate recipeIds", () => {
+		for (const recipeIds of [
+			[1.5],
+			["1"],
+			[0],
+			[-2],
+			[Number.NaN],
+			[Number.POSITIVE_INFINITY],
+			[null],
+			[true],
+			[1, 1],
+		]) {
+			const result = validateCreatePlanBody({ recipeIds });
+			expect(result.ok).toBe(false);
+		}
+	});
+
+	it("rejects recipeIds exceeding MAX_PLAN_RECIPES", () => {
+		const tooMany = Array.from({ length: MAX_PLAN_RECIPES + 1 }, (_, i) => i + 1);
+		const result = validateCreatePlanBody({ recipeIds: tooMany });
+		expect(result.ok).toBe(false);
+	});
+
+	it("rejects invalid startsOn values", () => {
+		for (const startsOn of ["not-a-date", "", "   ", "2026-02-30", true, {}, Number.NaN]) {
+			const result = validateCreatePlanBody({ recipeIds: [1], startsOn });
+			expect(result.ok).toBe(false);
+		}
+	});
+
+	it("rejects non-string notes", () => {
+		const result = validateCreatePlanBody({ recipeIds: [1], notes: 123 });
+		expect(result.ok).toBe(false);
+	});
+
+	it("accepts valid payloads with or without startsOn", () => {
+		const withDate = validateCreatePlanBody({
+			recipeIds: [1, 2, 3],
+			startsOn: "2026-12-04",
+			notes: "Weeknight meals",
+		});
+		expect(withDate.ok).toBe(true);
+		if (withDate.ok) {
+			expect(withDate.recipeIds).toEqual([1, 2, 3]);
+			expect(withDate.startsOn.toISOString()).toBe("2026-12-04T00:00:00.000Z");
+			expect(withDate.notes).toBe("Weeknight meals");
+		}
+
+		const withoutDate = validateCreatePlanBody({ recipeIds: [42] });
+		expect(withoutDate.ok).toBe(true);
+		if (withoutDate.ok) {
+			expect(withoutDate.recipeIds).toEqual([42]);
+			expect(withoutDate.startsOn).toBeInstanceOf(Date);
+			expect(withoutDate.notes).toBeNull();
+		}
+	});
+});
+
+describe("HTTP endpoints and CORS", () => {
+	let server: Server | null = null;
+
+	afterEach(async () => {
+		if (server) {
+			await new Promise<void>((resolve, reject) => {
+				server!.close((err) => (err ? reject(err) : resolve()));
+			});
+			server = null;
+		}
+	});
+
+	function createMockPrisma() {
+		const queryRaw = vi.fn().mockResolvedValue([]);
+		const sessionFindUnique = vi.fn().mockResolvedValue({
+			id: "sess_1",
+			expiresAt: new Date(Date.now() + 60_000),
+			revokedAt: null,
+			user: { id: 7, email: "test@example.com", name: "Test" },
+		});
+		const sessionUpdate = vi.fn().mockResolvedValue({});
+		const planCreate = vi.fn().mockImplementation(async ({ data }) => ({
+			id: 101,
+			startsOn: data.startsOn,
+			notes: data.notes,
+			createdAt: new Date("2026-12-04T00:00:00.000Z"),
+			items: data.items.create.map((item: { recipeId: number; dayIndex: number }) => ({
+				recipeId: item.recipeId,
+				dayIndex: item.dayIndex,
+				recipe: {
+					id: item.recipeId,
+					title: `Recipe ${item.recipeId}`,
+					imageUrl: null,
+					cookMinutes: 20,
+				},
+			})),
+		}));
+
+		const prisma = {
+			$queryRaw: queryRaw,
+			session: { findUnique: sessionFindUnique, update: sessionUpdate },
+			plan: { create: planCreate },
+		} as unknown as PrismaClient;
+
+		return { prisma, queryRaw, planCreate };
+	}
+
+	async function startTestServer(options?: {
+		env?: NodeJS.ProcessEnv;
+		searchRecipesFn?: ReturnType<typeof vi.fn>;
+	}) {
+		const mocks = createMockPrisma();
+		const searchRecipesFn = options?.searchRecipesFn ?? vi.fn().mockResolvedValue([]);
+		const app = createApp({
+			prisma: mocks.prisma,
+			env: options?.env ?? {
+				NODE_ENV: "production",
+				FRONTEND_ORIGIN: "https://dinnerdroid.vercel.app",
+			},
+			searchRecipesFn,
+		});
+		server = await new Promise<Server>((resolve) => {
+			const s = app.listen(0, "127.0.0.1", () => resolve(s));
+		});
+		const { port } = server.address() as AddressInfo;
+		return { baseUrl: `http://127.0.0.1:${port}`, searchRecipesFn, ...mocks };
+	}
+
+	it("fails fast on createApp in production if FRONTEND_ORIGIN is missing or placeholder", () => {
+		expect(() => createApp({ env: { NODE_ENV: "production" } })).toThrow(/FRONTEND_ORIGIN/);
+		expect(() =>
+			createApp({
+				env: { NODE_ENV: "production", FRONTEND_ORIGIN: PLACEHOLDER_FRONTEND_ORIGIN },
+			}),
+		).toThrow(/placeholder/);
+	});
+
+	it("sets single exact CORS origin with credentials and never echoes untrusted origins", async () => {
+		const { baseUrl } = await startTestServer();
+
+		const allowed = await fetch(`${baseUrl}/api/recipes`, {
+			headers: { Origin: "https://dinnerdroid.vercel.app" },
+		});
+		expect(allowed.headers.get("access-control-allow-origin")).toBe(
+			"https://dinnerdroid.vercel.app",
+		);
+		expect(allowed.headers.get("access-control-allow-credentials")).toBe("true");
+
+		const untrusted = await fetch(`${baseUrl}/api/recipes`, {
+			headers: { Origin: "https://evil.example.com" },
+		});
+		expect(untrusted.headers.get("access-control-allow-origin")).toBe(
+			"https://dinnerdroid.vercel.app",
+		);
+		expect(untrusted.headers.get("access-control-allow-origin")).not.toBe(
+			"https://evil.example.com",
+		);
+		expect(untrusted.headers.get("access-control-allow-origin")).not.toBe("*");
+	});
+
+	it("clamps GET /api/recipes ?limit= to 1-100", async () => {
+		const { baseUrl, queryRaw } = await startTestServer();
+
+		await fetch(`${baseUrl}/api/recipes?limit=-1`);
+		expect(queryRaw.mock.calls[0]?.[1]).toBe(1);
+
+		await fetch(`${baseUrl}/api/recipes?limit=999`);
+		expect(queryRaw.mock.calls[1]?.[1]).toBe(100);
+
+		await fetch(`${baseUrl}/api/recipes`);
+		expect(queryRaw.mock.calls[2]?.[1]).toBe(16);
+
+		await fetch(`${baseUrl}/api/recipes?limit=25`);
+		expect(queryRaw.mock.calls[3]?.[1]).toBe(25);
+	});
+
+	it("handles missing or blank searchTerm in GET /api/searched-recipes without searching for 'undefined'", async () => {
+		const { baseUrl, searchRecipesFn } = await startTestServer();
+
+		const missingRes = await fetch(`${baseUrl}/api/searched-recipes`);
+		expect(missingRes.status).toBe(200);
+		expect(await missingRes.json()).toEqual([]);
+		expect(searchRecipesFn).not.toHaveBeenCalled();
+
+		const blankRes = await fetch(`${baseUrl}/api/searched-recipes?searchTerm=%20%20`);
+		expect(blankRes.status).toBe(200);
+		expect(await blankRes.json()).toEqual([]);
+		expect(searchRecipesFn).not.toHaveBeenCalled();
+
+		const arrayRes = await fetch(`${baseUrl}/api/searched-recipes?searchTerm=a&searchTerm=b`);
+		expect(arrayRes.status).toBe(200);
+		expect(await arrayRes.json()).toEqual([]);
+		expect(searchRecipesFn).not.toHaveBeenCalled();
+
+		const validRes = await fetch(`${baseUrl}/api/searched-recipes?searchTerm=%20pasta%20`);
+		expect(validRes.status).toBe(200);
+		expect(searchRecipesFn).toHaveBeenCalledTimes(1);
+		expect(searchRecipesFn.mock.calls[0]?.[1]).toBe("pasta");
+	});
+
+	it("validates POST /api/plans input and returns 400 on invalid payloads", async () => {
+		const { baseUrl, planCreate } = await startTestServer();
+		const headers = {
+			"Content-Type": "application/json",
+			Cookie: "dd_session=test-token",
+		};
+
+		const badIds = await fetch(`${baseUrl}/api/plans`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ recipeIds: [1, "two"] }),
+		});
+		expect(badIds.status).toBe(400);
+
+		const badDate = await fetch(`${baseUrl}/api/plans`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ recipeIds: [1], startsOn: "not-a-date" }),
+		});
+		expect(badDate.status).toBe(400);
+
+		const tooMany = await fetch(`${baseUrl}/api/plans`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				recipeIds: Array.from({ length: MAX_PLAN_RECIPES + 1 }, (_, i) => i + 1),
+			}),
+		});
+		expect(tooMany.status).toBe(400);
+		expect(planCreate).not.toHaveBeenCalled();
+
+		const valid = await fetch(`${baseUrl}/api/plans`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ recipeIds: [1, 2], startsOn: "2026-12-04", notes: "Dinner" }),
+		});
+		expect(valid.status).toBe(200);
+		expect(planCreate).toHaveBeenCalledTimes(1);
+
+		planCreate.mockRejectedValueOnce({ code: "P2003" });
+		const missingRecipe = await fetch(`${baseUrl}/api/plans`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({ recipeIds: [999999] }),
+		});
+		expect(missingRecipe.status).toBe(400);
+	});
+});

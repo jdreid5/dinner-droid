@@ -1,10 +1,10 @@
 import type { PrismaClient } from "@prisma/client";
 import { RECIPE_COLLECTION } from "./recipeCollection";
-import { getTypesenseClient } from "./typesenseClient";
+import { getTypesenseAdminClient } from "./typesenseClient";
 
 export async function warnIfSearchIndexEmpty(prisma: PrismaClient): Promise<void> {
 	try {
-		const client = getTypesenseClient();
+		const client = getTypesenseAdminClient();
 		const collection = await client.collections(RECIPE_COLLECTION).retrieve();
 		const indexedCount = collection.num_documents ?? 0;
 		if (indexedCount > 0) return;

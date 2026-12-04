@@ -107,7 +107,8 @@ Configure the following environment variables as appropriate for your environmen
 | `TYPESENSE_HOST` | Typesense server hostname |
 | `TYPESENSE_PORT` | Typesense server port |
 | `TYPESENSE_PROTOCOL` | Protocol used to connect to Typesense |
-| `TYPESENSE_API_KEY` | API key for authenticating with Typesense (also used by the Typesense container) |
+| `TYPESENSE_API_KEY` | Admin API key for Typesense indexing and collection management (also used by the Typesense container) |
+| `TYPESENSE_SEARCH_API_KEY` | Scoped search-only API key for recipe search queries (required in production; falls back to `TYPESENSE_API_KEY` in development) |
 | `IMPORT_API_KEY` | Shared secret (`Authorization: Bearer`) required for `POST /api/import` (endpoint is disabled when unset) |
 
 ### Frontend (`frontend/.env.local` / Vercel)
