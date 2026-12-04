@@ -15,12 +15,15 @@ declare global {
 }
 
 const SESSION_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000; // 30 days
-const COOKIE_NAME = "dd_session";
+export const COOKIE_NAME = "dd_session";
 
-// In production the API and frontend are on different domains, so the session
-// cookie must be SameSite=None + Secure to be sent on cross-site requests.
-const IS_PROD = process.env.NODE_ENV === "production";
-const COOKIE_SAME_SITE: "none" | "lax" = IS_PROD ? "none" : "lax";
+// Browser requests reach /api/* through Next.js rewrites on the frontend origin,
+// so the session cookie is same-origin in both development and production.
+const COOKIE_SAME_SITE = "lax" as const;
+
+function isProduction(): boolean {
+	return process.env.NODE_ENV === "production";
+}
 
 export function hashPassword(plain: string): Promise<string> {
 	return argon2.hash(plain);
@@ -38,6 +41,7 @@ export async function createSessionToken(
 	prisma: PrismaClient,
 	userId: number,
 	req: Request,
+	clientIp?: string | null,
 ): Promise<string> {
 	const rawToken = randomBytes(32).toString("hex");
 	const tokenHash = sha256(rawToken);
@@ -48,7 +52,7 @@ export async function createSessionToken(
 			tokenHash,
 			expiresAt: new Date(Date.now() + SESSION_MAX_AGE_MS),
 			userAgent: req.headers["user-agent"] ?? null,
-			ipAddress: req.ip ?? null,
+			ipAddress: clientIp ?? req.ip ?? null,
 		},
 	});
 
@@ -61,7 +65,7 @@ export function setSessionCookie(res: Response, token: string): void {
 		sameSite: COOKIE_SAME_SITE,
 		path: "/",
 		maxAge: SESSION_MAX_AGE_MS,
-		secure: IS_PROD,
+		secure: isProduction(),
 	});
 }
 
@@ -70,7 +74,7 @@ export function clearSessionCookie(res: Response): void {
 		httpOnly: true,
 		sameSite: COOKIE_SAME_SITE,
 		path: "/",
-		secure: IS_PROD,
+		secure: isProduction(),
 	});
 }
 

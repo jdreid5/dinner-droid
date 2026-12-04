@@ -11,7 +11,7 @@ Dinner Droid is a full-stack meal-planning web application for browsing recipes,
 - **Recipe Browsing & Search** — Browse recipes or search across titles and ingredients using typo-tolerant, prefix-enabled Typesense search (with title matches weighted above ingredient matches). Recipe detail pages display cook times, numbered cooking steps, per-portion nutritional information (calories, protein, carbohydrate, fat, fibre, and salt), and an interactive portion selector (1–5 portions) that scales ingredient quantities while separating pantry staples.
 - **Meal Planning** — Create meal plans with optional notes by searching recipes in the plan builder or adding recipes directly from recipe cards and detail pages. In-progress drafts persist in browser `localStorage` across navigation, and saved plans can be viewed, reviewed from the home page, or deleted.
 - **Shopping Lists & Supermarket Integration** — Generate an aggregated shopping list from any meal plan with live portion scaling (1–10 portions). Ingredients are split into main shopping items and pantry staples, with checkboxes for tracking progress, a toggle to hide pantry items, CSV export, and plain-text copy or native Web Share support. A **Shop at Tesco** mode adds a checked-item progress indicator and per-ingredient Tesco search links built from normalized ingredient names (stripping quantities, units, and preparation qualifiers). Underlying retailer utilities and database models (`Retailer`, `RetailerProduct`, `UserProductChoice`) are structured to support additional UK supermarkets.
-- **Accounts & Favourites** — Email/password registration and login using Argon2 password hashing and HTTP-only database-backed session cookies. Authenticated users can save and manage favourite recipes alongside their personal meal plans.
+- **Accounts & Favourites** — Email/password registration and login using Argon2 password hashing and HTTP-only database-backed `SameSite=Lax` session cookies (`Secure` in production, proxied same-origin via Next.js `/api/*` rewrites). To prevent email enumeration, `POST /api/auth/signup` always hashes the submitted password and returns an identical `202` response without setting a session cookie whether or not the email is already registered; users then sign in via `/login`. Auth endpoints (`/api/auth/login` and `/api/auth/signup`) are rate-limited per IP. Authenticated users can save and manage favourite recipes alongside their personal meal plans.
 - **Responsive & Installable UI** — Light, dark, and system theme switching, responsive mobile navigation, and a web app manifest for installability.
 
 ## Tech Stack
@@ -102,7 +102,9 @@ Configure the following environment variables as appropriate for your environmen
 | --- | --- |
 | `DATABASE_URL` | SQLite database connection string used by Prisma |
 | `PORT` | HTTP port the Express server listens on |
-| `NODE_ENV` | Runtime mode (enables proxy trust and secure cross-site session cookies in production) |
+| `NODE_ENV` | Runtime mode (enables proxy trust and `Secure` `SameSite=Lax` session cookies in production) |
+| `TRUST_PROXY` | Optional non-negative integer hop count for Express `trust proxy` (defaults to `1` in production / on Fly.io) |
+| `PROXY_SHARED_SECRET` | Shared secret sent by the Next.js `/api/*` proxy (`x-proxy-secret`) so the backend trusts Vercel's client-IP headers only for proxied traffic |
 | `FRONTEND_ORIGIN` | Allowed frontend origin for CORS and credentialed requests |
 | `TYPESENSE_HOST` | Typesense server hostname |
 | `TYPESENSE_PORT` | Typesense server port |
@@ -117,6 +119,7 @@ Configure the following environment variables as appropriate for your environmen
 | --- | --- |
 | `API_BASE_URL` | Backend API base URL used by Next.js `/api/*` rewrites and server-side requests |
 | `NEXT_PUBLIC_API_BASE_URL` | Fallback backend API base URL for server-side requests when `API_BASE_URL` is unset |
+| `PROXY_SHARED_SECRET` | Shared secret attached as `x-proxy-secret` by `frontend/src/proxy.ts` on `/api/*` requests so the backend can attribute proxied traffic to the real client IP |
 
 ### CI / Deployment (GitHub Actions)
 
