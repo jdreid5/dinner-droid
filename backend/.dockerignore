@@ -1,9 +1,28 @@
 node_modules
 dist
+coverage
 npm-debug.log*
-.env
-.env.*
-*.db-journal
+
+# Environment files
+**/.env
+**/.env.*
+
+# Local SQLite databases
+**/*.db
+**/*.db-journal
+**/*.db-shm
+**/*.db-wal
+**/*.sqlite
+**/*.sqlite3
+
+# Tests and test configuration
+**/*.test.*
+**/*.spec.*
+**/__tests__
+lib/sharedIngredientTestCorpus.ts
+vitest.config.*
+
+# Build and editor artifacts
 *.tsbuildinfo
 .DS_Store
 Thumbs.db
