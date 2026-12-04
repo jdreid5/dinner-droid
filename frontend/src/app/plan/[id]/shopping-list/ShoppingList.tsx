@@ -5,6 +5,12 @@ import type { ShoppingListItem } from "@/app/types/recipe";
 import { getShoppingList } from "@/lib/api";
 import { Button, Input, SectionHeading } from "@/app/components/ui";
 import { buildRetailerSearchUrl, normalizeIngredientForSearch, type RetailerSlug } from "@/lib/retailer";
+import {
+	buildPlainTextList,
+	calculateProgress,
+	filterPantryItems,
+	shouldUseShare,
+} from "@/lib/shoppingListHelpers";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
 const MIN_PORTIONS = 1;
@@ -93,6 +99,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	const shoppingItems = items.filter((i) => !i.isPantry);
 	const pantryItems = items.filter((i) => i.isPantry);
 	const canExportCsv = !loading && !error && items.length > 0;
+	const canShare = shouldUseShare();
 
 	const updatePortions = (nextPortions: number) => {
 		if (!Number.isInteger(nextPortions)) return;
@@ -124,27 +131,11 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		URL.revokeObjectURL(url);
 	};
 
-	const buildPlainTextList = (): string => {
-		const lines: string[] = [`Shopping List - ${portions} portions`, ""];
-		
-		if (shoppingItems.length > 0) {
-			shoppingItems.forEach(item => {
-				lines.push(`• ${formatQty(item)}`);
-			});
-		}
-
-		if (pantryItems.length > 0) {
-			lines.push("", "Pantry Items:");
-			pantryItems.forEach(item => {
-				lines.push(`• ${item.name}`);
-			});
-		}
-
-		return lines.join("\n");
-	};
 
 	const handleCopyText = async () => {
-		const text = buildPlainTextList();
+		const allShoppingItems = items.filter(i => !i.isPantry);
+		const allPantryItems = items.filter(i => i.isPantry);
+		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
 		try {
 			await navigator.clipboard.writeText(text);
 		} catch (err) {
@@ -153,7 +144,9 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	};
 
 	const handleShare = async () => {
-		const text = buildPlainTextList();
+		const allShoppingItems = items.filter(i => !i.isPantry);
+		const allPantryItems = items.filter(i => i.isPantry);
+		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
 		if (navigator.share) {
 			try {
 				await navigator.share({
@@ -161,15 +154,12 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					text: text,
 				});
 			} catch (err) {
-				// User cancelled or error
 				console.error("Share failed:", err);
 			}
 		} else {
 			await handleCopyText();
 		}
 	};
-
-	const canShare = typeof navigator !== "undefined" && "share" in navigator;
 
 	const renderSection = (title: string, sectionItems: ShoppingListItem[]) => {
 		if (sectionItems.length === 0) return null;
@@ -227,11 +217,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		);
 	};
 
-	const totalItems = shoppingItems.length + (hidePantry ? 0 : pantryItems.length);
-	const checkedCount = Array.from(checked).filter(key => {
-		const item = items.find(i => itemKey(i) === key);
-		return item && (!hidePantry || !item.isPantry);
-	}).length;
+	const { totalItems, checkedCount } = calculateProgress(items, checked, hidePantry, itemKey);
 
 	return (
 		<div>

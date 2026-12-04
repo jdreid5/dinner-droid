@@ -5,6 +5,7 @@ import {
 	normalizeUnit,
 	formatQuantityUnit,
 } from "./ingredientNormalizer";
+import { INGREDIENT_TEST_CORPUS } from "./sharedIngredientTestCorpus";
 
 describe("normalizeIngredientName", () => {
 	it("removes prep words like 'chopped', 'diced', 'sliced'", () => {
@@ -43,7 +44,6 @@ describe("normalizeIngredientName", () => {
 	});
 
 	it("handles commas within ingredient names", () => {
-		// "boneless" is a prep word at the start, so it gets removed
 		expect(normalizeIngredientName("boneless, skinless chicken breast")).toBe("skinless chicken breast");
 		expect(normalizeIngredientName("red, yellow peppers")).toBe("red yellow peppers");
 	});
@@ -76,6 +76,12 @@ describe("normalizeIngredientName", () => {
 		expect(normalizeIngredientName("400g tin of chopped tomatoes")).toBe("chopped tomatoes");
 		expect(normalizeIngredientName("Fresh coriander leaves (optional)")).toBe("coriander leaves");
 		expect(normalizeIngredientName("1 boneless, skinless chicken breast")).toBe("skinless chicken breast");
+	});
+
+	it("passes shared corpus test for backend/frontend parity", () => {
+		for (const testCase of INGREDIENT_TEST_CORPUS) {
+			expect(normalizeIngredientName(testCase.input)).toBe(testCase.expected);
+		}
 	});
 });
 

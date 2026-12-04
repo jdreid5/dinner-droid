@@ -65,9 +65,30 @@ export function buildRetailerSearchUrl(
 	return retailer.searchUrlTemplate.replace("{query}", encodedQuery);
 }
 
+const PREP_WORDS = new Set([
+	// Size/quality descriptors
+	"large", "medium", "small", "whole", "fresh", "frozen", "dried",
+	"ripe", "unripe", "firm", "soft", "good", "quality",
+	
+	// Preparation methods
+	"chopped", "diced", "sliced", "minced", "crushed", "grated",
+	"shredded", "cubed", "julienned", "halved", "quartered",
+	"peeled", "trimmed", "deseeded", "cored", "pitted",
+	"skinned", "deboned", "boneless",
+	
+	// Cooking state
+	"cooked", "uncooked", "raw", "toasted", "roasted",
+	
+	// Temperature
+	"cold", "warm", "hot", "room", "temperature",
+	
+	// Optional descriptors
+	"optional", "plus", "extra", "for", "serving", "garnish",
+]);
+
 /**
  * Normalize an ingredient name for retailer search
- * Simplified version for frontend use
+ * Ported from backend ingredientNormalizer to ensure identical behavior
  */
 export function normalizeIngredientForSearch(name: string): string {
 	if (!name || typeof name !== "string") {
@@ -79,10 +100,11 @@ export function normalizeIngredientForSearch(name: string): string {
 		.trim()
 		// Remove content in parentheses
 		.replace(/\([^)]*\)/g, "")
-		// Remove quantities with optional units at the start
+		// Remove quantities with optional units at the start (e.g., "2 ", "400g ", "1.5kg ")
 		.replace(/^[\d\s/.]+[a-z]{0,2}\s+/, "")
+		// Remove standalone quantity at start (for cases like "1boneless")
 		.replace(/^\d+\s*/, "")
-		// Handle prep instructions after commas
+		// Handle comma + prep instructions at the end (", finely diced", ", chopped", etc.)
 		.replace(/,\s+.*?(chopped|diced|sliced|minced|crushed|grated|shredded|cubed).*?$/, "")
 		// Replace remaining commas with spaces
 		.replace(/,\s+/g, " ")
@@ -90,24 +112,23 @@ export function normalizeIngredientForSearch(name: string): string {
 		.replace(/[;.!?]+$/, "")
 		.trim();
 
-	// Common patterns
-	normalized = normalized
-		.replace(/^(tin|can|jar|bottle|pack|packet|bag|box)\s+of\s+/, "")
-		.trim();
-
-	// Remove prep words from the start
-	const prepWords = [
-		"large", "medium", "small", "whole", "fresh", "frozen", "dried",
-		"ripe", "firm", "soft", "good", "quality", "chopped", "diced",
-		"sliced", "minced", "crushed", "grated", "shredded", "cubed",
-		"peeled", "trimmed", "deseeded", "cored", "boneless", "skinned",
-		"cooked", "uncooked", "raw", "toasted", "optional",
-	];
-
+	// Split into words and filter out standalone prep words at start/end
 	const words = normalized.split(/\s+/);
-	while (words.length > 0 && prepWords.includes(words[0])) {
+	
+	// Remove prep words only from the beginning
+	while (words.length > 0 && PREP_WORDS.has(words[0])) {
 		words.shift();
 	}
 
-	return words.join(" ").trim() || name.toLowerCase().trim();
+	// Rejoin
+	normalized = words.join(" ").trim();
+
+	// Handle some common patterns
+	normalized = normalized
+		// "x of y" -> "y" (e.g., "tin of tomatoes" -> "tomatoes")
+		.replace(/^(tin|can|jar|bottle|pack|packet|bag|box)\s+of\s+/, "")
+		// Final cleanup
+		.trim();
+
+	return normalized || name.toLowerCase().trim();
 }
