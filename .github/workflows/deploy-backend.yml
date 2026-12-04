@@ -1,5 +1,16 @@
 name: Deploy Backend to Fly.io
 
+# This workflow deploys the backend to Fly.io automatically when changes are pushed to main.
+# 
+# REQUIRED SETUP:
+# 1. Create a Fly.io API token: https://fly.io/user/personal_access_tokens
+# 2. Add it to GitHub Secrets as FLY_API_TOKEN:
+#    - Repository: Settings → Secrets and variables → Actions → New repository secret
+#    - Environment: Settings → Environments → production → Add secret
+# 3. Create Fly.io apps and volumes (see DEPLOYMENT.md for full setup guide)
+#
+# For detailed troubleshooting, see DEPLOYMENT.md in the repository root.
+
 on:
   # Only trigger on push to main when backend files change
   push:
@@ -33,6 +44,22 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@v4
       
+      - name: Validate Fly.io API Token
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::FLY_API_TOKEN secret is not configured."
+            echo "::error::Please add your Fly.io API token to GitHub Secrets:"
+            echo "::error::1. Go to https://github.com/${{ github.repository }}/settings/secrets/actions"
+            echo "::error::2. Click 'New repository secret'"
+            echo "::error::3. Name: FLY_API_TOKEN"
+            echo "::error::4. Value: Your Fly.io API token from https://fly.io/user/personal_access_tokens"
+            echo "::error::Alternatively, set it as an environment secret for the 'production' environment."
+            exit 1
+          fi
+          echo "✓ FLY_API_TOKEN is configured"
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
+      
       - name: Setup Fly.io CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
       
@@ -51,6 +78,22 @@ jobs:
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
+      
+      - name: Validate Fly.io API Token
+        run: |
+          if [ -z "$FLY_API_TOKEN" ]; then
+            echo "::error::FLY_API_TOKEN secret is not configured."
+            echo "::error::Please add your Fly.io API token to GitHub Secrets:"
+            echo "::error::1. Go to https://github.com/${{ github.repository }}/settings/secrets/actions"
+            echo "::error::2. Click 'New repository secret'"
+            echo "::error::3. Name: FLY_API_TOKEN"
+            echo "::error::4. Value: Your Fly.io API token from https://fly.io/user/personal_access_tokens"
+            echo "::error::Alternatively, set it as an environment secret for the 'production' environment."
+            exit 1
+          fi
+          echo "✓ FLY_API_TOKEN is configured"
+        env:
+          FLY_API_TOKEN: ${{ secrets.FLY_API_TOKEN }}
       
       - name: Setup Fly.io CLI
         uses: superfly/flyctl-actions/setup-flyctl@master
