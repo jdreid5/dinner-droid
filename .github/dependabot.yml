@@ -5,7 +5,19 @@ updates:
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      # Runtime is Node 22; keep @types/node on the 22.x line
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+      # Defer Prisma 7 upgrade to a dedicated change
+      - dependency-name: "prisma"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@prisma/client"
+        update-types:
+          - "version-update:semver-major"
     groups:
       minor-and-patch:
         patterns:
@@ -13,13 +25,30 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
 
   - package-ecosystem: "npm"
     directory: "/backend"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      # Runtime is Node 22; keep @types/node on the 22.x line
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+      # Defer Prisma 7 upgrade to a dedicated change
+      - dependency-name: "prisma"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@prisma/client"
+        update-types:
+          - "version-update:semver-major"
     groups:
       minor-and-patch:
         patterns:
@@ -27,13 +56,30 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
 
   - package-ecosystem: "npm"
     directory: "/frontend"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
+    ignore:
+      # Runtime is Node 22; keep @types/node on the 22.x line
+      - dependency-name: "@types/node"
+        update-types:
+          - "version-update:semver-major"
+      # Defer Prisma 7 upgrade to a dedicated change
+      - dependency-name: "prisma"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@prisma/client"
+        update-types:
+          - "version-update:semver-major"
     groups:
       minor-and-patch:
         patterns:
@@ -41,13 +87,18 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
       day: "monday"
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 3
     groups:
       minor-and-patch:
         patterns:
@@ -55,3 +106,8 @@ updates:
         update-types:
           - "minor"
           - "patch"
+      major:
+        patterns:
+          - "*"
+        update-types:
+          - "major"
