@@ -1,5 +1,6 @@
 import { PrismaClient } from "@prisma/client";
 import * as fs from "fs";
+import { seedRetailers } from "../lib/seedRetailers";
 
 const prisma = new PrismaClient();
 
@@ -30,6 +31,9 @@ async function upsertTag(slug: string) {
 }
 
 async function main() {
+	// 0) Ensure UK supermarket retailers exist (additive & idempotent)
+	await seedRetailers(prisma);
+
 	// 1) Read JSON file
 	const raw = fs.readFileSync("./prisma/recipes.json", "utf8");
 	const data: InputRecipe[] = JSON.parse(raw);
