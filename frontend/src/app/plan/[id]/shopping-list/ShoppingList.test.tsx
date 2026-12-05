@@ -261,9 +261,9 @@ describe("ShoppingList", () => {
 			expect(initialLinks).toHaveLength(5);
 			expect(initialLinks[0]).toHaveAttribute(
 				"href",
-				"https://www.tesco.com/shop/en-GB/search?query=chicken%20breast"
+				"https://www.tesco.com/shop/en-GB/search?query=onions"
 			);
-			expect(initialLinks[0]).toHaveAttribute("aria-label", "Search Tesco for chicken breast");
+			expect(initialLinks[0]).toHaveAttribute("aria-label", "Search Tesco for onions");
 
 			const select = screen.getByRole("combobox", { name: /Supermarket/i });
 
@@ -272,44 +272,44 @@ describe("ShoppingList", () => {
 			expect(updatedLinks).toHaveLength(5);
 			expect(updatedLinks[0]).toHaveAttribute(
 				"href",
-				"https://www.sainsburys.co.uk/gol-ui/SearchResults/chicken%20breast"
+				"https://www.sainsburys.co.uk/gol-ui/SearchResults/onions"
 			);
 			expect(updatedLinks[1]).toHaveAttribute(
 				"href",
-				"https://www.sainsburys.co.uk/gol-ui/SearchResults/onions"
+				"https://www.sainsburys.co.uk/gol-ui/SearchResults/tomatoes"
 			);
 			expect(updatedLinks[4]).toHaveAttribute(
 				"href",
 				"https://www.sainsburys.co.uk/gol-ui/SearchResults/pepper"
 			);
-			expect(updatedLinks[0]).toHaveAttribute("aria-label", "Search Sainsbury's for chicken breast");
+			expect(updatedLinks[0]).toHaveAttribute("aria-label", "Search Sainsbury's for onions");
 
 			await user.selectOptions(select, "ocado");
 			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
 			expect(updatedLinks[0]).toHaveAttribute(
 				"href",
-				"https://www.ocado.com/search?q=chicken%20breast"
+				"https://www.ocado.com/search?q=onions"
 			);
 
 			await user.selectOptions(select, "asda");
 			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
 			expect(updatedLinks[0]).toHaveAttribute(
 				"href",
-				"https://groceries.asda.com/search/chicken%20breast"
+				"https://groceries.asda.com/search/onions"
 			);
 
 			await user.selectOptions(select, "morrisons");
 			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
 			expect(updatedLinks[0]).toHaveAttribute(
 				"href",
-				"https://groceries.morrisons.com/search?q=chicken%20breast"
+				"https://groceries.morrisons.com/search?q=onions"
 			);
 
 			await user.selectOptions(select, "waitrose");
 			updatedLinks = screen.getAllByRole("link", { name: /Search/i });
 			expect(updatedLinks[0]).toHaveAttribute(
 				"href",
-				"https://www.waitrose.com/ecom/shop/search?searchTerm=chicken%20breast"
+				"https://www.waitrose.com/ecom/shop/search?searchTerm=onions"
 			);
 
 			await user.click(screen.getByRole("button", { name: "Exit Shop Mode" }));
@@ -346,7 +346,7 @@ describe("ShoppingList", () => {
 			expect(searchLinks).toHaveLength(5);
 			expect(searchLinks[0]).toHaveAttribute(
 				"href",
-				"https://www.ocado.com/search?q=chicken%20breast"
+				"https://www.ocado.com/search?q=onions"
 			);
 		});
 
@@ -1023,6 +1023,144 @@ describe("ShoppingList", () => {
 				"href",
 				"https://www.tesco.com/shop/en-GB/search?query=chicken%20breast",
 			);
+		});
+	});
+
+	describe("aisle grouping", () => {
+		function checkboxFor(name: RegExp) {
+			const box = screen.getByText(name).closest("label")?.querySelector('input[type="checkbox"]');
+			if (!(box instanceof HTMLInputElement)) {
+				throw new Error(`No checkbox for ${name}`);
+			}
+			return box;
+		}
+
+		it("groups the default list under aisle headings and hides empty aisles", async () => {
+			render(<ShoppingList planId={1} />);
+			await screen.findByText(/2 onions/i);
+
+			expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+				"Fruit and veg",
+				"Meat and fish",
+				"Pantry Ingredients",
+			]);
+			const text = document.body.textContent ?? "";
+			expect(text.indexOf("2 onions")).toBeLessThan(text.indexOf("400 g tomatoes"));
+			expect(text.indexOf("400 g tomatoes")).toBeLessThan(text.indexOf("500 g chicken breast"));
+		});
+
+		it("keeps aisle headings in shop mode and hides the pantry section", async () => {
+			vi.mocked(api.getShoppingList).mockResolvedValue({
+				items: [
+					{ name: "rice", qty: 1, unit: null, isPantry: false },
+					{ name: "cheddar", qty: 1, unit: null, isPantry: false },
+					{ name: "tomatoes", qty: 1, unit: null, isPantry: false },
+					{ name: "unicorn dust", qty: 1, unit: null, isPantry: false },
+					{ name: "chicken breast", qty: 1, unit: null, isPantry: false },
+					{ name: "onions", qty: 1, unit: null, isPantry: false },
+					{ name: "salt", qty: null, unit: null, isPantry: true },
+				],
+			});
+			const user = userEvent.setup();
+			render(<ShoppingList planId={1} />);
+			await screen.findByRole("heading", { name: "Fruit and veg" });
+
+			const headings = () => screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
+			expect(headings()).toEqual([
+				"Fruit and veg",
+				"Meat and fish",
+				"Dairy and eggs",
+				"Store cupboard",
+				"Other",
+				"Pantry Ingredients",
+			]);
+			expect(screen.queryByRole("heading", { name: "Bakery" })).not.toBeInTheDocument();
+			expect(screen.queryByRole("heading", { name: "Frozen" })).not.toBeInTheDocument();
+			const text = document.body.textContent ?? "";
+			const fruit = text.slice(text.indexOf("Fruit and veg"), text.indexOf("Meat and fish"));
+			expect(fruit.indexOf("tomatoes")).toBeLessThan(fruit.indexOf("onions"));
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+			expect(headings()).toEqual([
+				"Fruit and veg",
+				"Meat and fish",
+				"Dairy and eggs",
+				"Store cupboard",
+				"Other",
+				"Pantry Ingredients",
+			]);
+			expect(screen.getAllByRole("link", { name: /Search Tesco/i })).toHaveLength(7);
+
+			await user.click(screen.getByLabelText(/Hide pantry items/i));
+			expect(screen.queryByRole("heading", { name: "Pantry Ingredients" })).not.toBeInTheDocument();
+			expect(screen.queryByText("salt")).not.toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: "Fruit and veg" })).toBeInTheDocument();
+		});
+
+		it("keeps a ticked default-list item checked after a remount", async () => {
+			const user = userEvent.setup();
+			const first = render(<ShoppingList planId={42} />);
+			await screen.findByText(/2 onions/i);
+
+			await user.click(checkboxFor(/2 onions/i));
+			expect(checkboxFor(/2 onions/i)).toBeChecked();
+			expect(window.localStorage.getItem("dd_guided_progress_42")).toContain("onions|");
+
+			first.unmount();
+			resetGuidedProgressCache();
+			render(<ShoppingList planId={42} />);
+			await screen.findByText(/2 onions/i);
+
+			expect(checkboxFor(/2 onions/i)).toBeChecked();
+			expect(checkboxFor(/500 g chicken breast/i)).not.toBeChecked();
+		});
+
+		it("keeps ticks on items from different aisles when entering shop mode", async () => {
+			const user = userEvent.setup();
+			render(<ShoppingList planId={7} />);
+			await screen.findByText(/2 onions/i);
+
+			await user.click(checkboxFor(/2 onions/i));
+			await user.click(checkboxFor(/500 g chicken breast/i));
+			const stored = window.localStorage.getItem("dd_guided_progress_7") ?? "";
+			expect(stored).toContain("onions|");
+			expect(stored).toContain("chicken breast|g");
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+			expect(checkboxFor(/2 onions/i)).toBeChecked();
+			expect(checkboxFor(/500 g chicken breast/i)).toBeChecked();
+			expect(checkboxFor(/400 g tomatoes/i)).not.toBeChecked();
+			expect(screen.getByText("Progress: 2 of 5 items checked")).toBeInTheDocument();
+		});
+
+		it("exports CSV in the original shopping order without aisle headings", async () => {
+			const user = userEvent.setup();
+			let captured: Blob | null = null;
+			const create = vi.spyOn(URL, "createObjectURL").mockImplementation((blob) => {
+				captured = blob as Blob;
+				return "blob:shopping-list";
+			});
+			const revoke = vi.spyOn(URL, "revokeObjectURL").mockImplementation(() => {});
+			const click = vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => {});
+
+			render(<ShoppingList planId={1} />);
+			await screen.findByText(/2 onions/i);
+			await user.click(screen.getByRole("button", { name: /Export CSV/i }));
+
+			expect(captured).toBeInstanceOf(Blob);
+			const bytes = new Uint8Array(await (captured as Blob).arrayBuffer());
+			const text = new TextDecoder().decode(bytes);
+			expect([...bytes.slice(0, 3)]).toEqual([0xef, 0xbb, 0xbf]);
+			expect(text).not.toMatch(/Fruit and veg|Meat and fish|Pantry/);
+			expect(text.indexOf("chicken breast")).toBeLessThan(text.indexOf("onions"));
+			expect(text).toContain("\r\n");
+			expect(text).toContain(
+				"Name,Quantity,Unit\r\nchicken breast,500,g\r\nonions,2,\r\ntomatoes,400,g\r\nsalt,,\r\npepper,,\r\n",
+			);
+
+			create.mockRestore();
+			revoke.mockRestore();
+			click.mockRestore();
 		});
 	});
 });

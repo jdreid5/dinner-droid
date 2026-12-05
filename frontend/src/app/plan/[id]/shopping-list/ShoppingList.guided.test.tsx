@@ -75,9 +75,17 @@ async function openShop(user: ReturnType<typeof userEvent.setup>) {
 
 async function openGuided(user: ReturnType<typeof userEvent.setup>) {
 	await openShop(user);
-	if (screen.queryByRole("heading", { name: /chicken breast/i }) === null) {
+	if (screen.queryByRole("button", { name: /^Done/ }) === null) {
 		await user.click(screen.getByRole("button", { name: "Guided" }));
 	}
+}
+
+async function doneUntil(user: ReturnType<typeof userEvent.setup>, name: RegExp) {
+	for (let step = 0; step < 6; step += 1) {
+		if (screen.queryByRole("heading", { name })) return;
+		await user.click(screen.getByRole("button", { name: /^Done/ }));
+	}
+	expect(screen.getByRole("heading", { name })).toBeInTheDocument();
 }
 
 describe("Guided shop view", () => {
@@ -106,8 +114,8 @@ describe("Guided shop view", () => {
 			render(<ShoppingList planId={1} />);
 			await openGuided(user);
 
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
-			expect(screen.getByText("500 g")).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByText("2")).toBeInTheDocument();
 			expect(screen.getByText("1 of 5")).toBeInTheDocument();
 			expect(screen.getByRole("button", { name: /^Done/ })).toHaveClass("min-h-14");
 			expect(screen.getByRole("button", { name: /^Skip/ })).toHaveClass("min-h-14");
@@ -123,25 +131,25 @@ describe("Guided shop view", () => {
 			render(<ShoppingList planId={1} />);
 			await openGuided(user);
 
-			const first = screen.getByRole("heading", { name: /chicken breast/i });
+			const first = screen.getByRole("heading", { name: /onions/i });
 			expect(first).not.toHaveFocus();
 
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
-			const onions = screen.getByRole("heading", { name: /onions/i });
-			expect(onions).toHaveFocus();
+			const tomatoes = screen.getByRole("heading", { name: /tomatoes/i });
+			expect(tomatoes).toHaveFocus();
 			expect(screen.getByText("2 of 5")).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: /^Skip/ }));
-			expect(screen.getByRole("heading", { name: /tomatoes/i })).toHaveFocus();
+			expect(screen.getByRole("heading", { name: /chicken breast/i })).toHaveFocus();
 			expect(screen.getByText("3 of 5")).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: /previous item/i }));
-			expect(screen.getByRole("heading", { name: /onions/i })).toHaveFocus();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toHaveFocus();
 			expect(screen.getByText("Skipped")).toBeInTheDocument();
 			expect(screen.getByText("2 of 5")).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: /previous item/i }));
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toHaveFocus();
+			expect(screen.getByRole("heading", { name: /onions/i })).toHaveFocus();
 			expect(screen.getByText("Done", { selector: "span" })).toBeInTheDocument();
 			expect(screen.getByRole("button", { name: /previous item/i })).toBeDisabled();
 		});
@@ -152,15 +160,15 @@ describe("Guided shop view", () => {
 			await openGuided(user);
 
 			await user.click(screen.getByRole("button", { name: /^Skip/ }));
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
 
-			const skippedChicken = screen.getByRole("heading", { name: /chicken breast/i });
-			expect(skippedChicken).toHaveFocus();
+			const skippedOnions = screen.getByRole("heading", { name: /onions/i });
+			expect(skippedOnions).toHaveFocus();
 			expect(screen.getByText("Reviewing skipped")).toBeInTheDocument();
 			expect(screen.getByText("Skipped")).toBeInTheDocument();
 			expect(screen.getByText("1 of 5")).toBeInTheDocument();
@@ -169,11 +177,11 @@ describe("Guided shop view", () => {
 
 			expect(screen.getByRole("heading", { name: /Finished/i })).toHaveFocus();
 			expect(screen.getByText("4 done and 1 skipped.")).toBeInTheDocument();
-			expect(screen.getByRole("list")).toHaveTextContent("chicken breast");
+			expect(screen.getByRole("list")).toHaveTextContent("onions");
 			expect(screen.queryByRole("button", { name: /^Done/ })).not.toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: "Review skipped" }));
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toHaveFocus();
+			expect(screen.getByRole("heading", { name: /onions/i })).toHaveFocus();
 			expect(screen.getByText("Reviewing skipped")).toBeInTheDocument();
 		});
 
@@ -222,20 +230,20 @@ describe("Guided shop view", () => {
 			await openGuided(user);
 
 			await user.click(screen.getByRole("button", { name: /^Skip/ }));
-			const onionLink = screen.getByRole("link", { name: /Open at Tesco for onions/i });
-			onionLink.addEventListener("click", (event) => event.preventDefault());
-			await user.click(onionLink);
+			const tomatoLink = screen.getByRole("link", { name: /Open at Tesco for tomatoes/i });
+			tomatoLink.addEventListener("click", (event) => event.preventDefault());
+			await user.click(tomatoLink);
 
 			const stored = JSON.parse(window.localStorage.getItem(guidedProgressStorageKey(1)) ?? "{}") as GuidedProgress;
-			expect(stored.skipped).toEqual(["chicken breast|g"]);
-			expect(stored.cursorKey).toBe("onions|");
+			expect(stored.skipped).toEqual(["onions|"]);
+			expect(stored.cursorKey).toBe("tomatoes|g");
 			expect(stored.phase).toBe("shop");
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 
 			first.unmount();
 			const second = render(<ShoppingList planId={2} />);
 			await openGuided(user);
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(window.localStorage.getItem(guidedProgressStorageKey(2))).toBeNull();
 
 			second.unmount();
@@ -244,7 +252,7 @@ describe("Guided shop view", () => {
 			expect(itemCheckbox(/500 g chicken breast/i)).not.toBeChecked();
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			await user.click(screen.getByRole("button", { name: "Guided" }));
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 			expect(screen.getByText("2 of 5")).toBeInTheDocument();
 		});
 
@@ -265,7 +273,7 @@ describe("Guided shop view", () => {
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			await user.click(screen.getByRole("button", { name: "Guided" }));
 			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
-			expect(screen.getByText("3 of 5")).toBeInTheDocument();
+			expect(screen.getByText("2 of 5")).toBeInTheDocument();
 		});
 
 		it("resumes the finished screen", async () => {
@@ -285,7 +293,7 @@ describe("Guided shop view", () => {
 			const user = userEvent.setup();
 			render(<ShoppingList planId={1} />);
 			await openGuided(user);
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(screen.getByText("1 of 5")).toBeInTheDocument();
 		});
 
@@ -296,7 +304,7 @@ describe("Guided shop view", () => {
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
 			await user.click(screen.getByRole("button", { name: "Reset shopping progress" }));
 
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toHaveFocus();
+			expect(screen.getByRole("heading", { name: /onions/i })).toHaveFocus();
 			expect(screen.getByText("1 of 5")).toBeInTheDocument();
 			const stored = JSON.parse(window.localStorage.getItem(guidedProgressStorageKey(1)) ?? "{}") as GuidedProgress;
 			expect(stored.done).toEqual([]);
@@ -318,12 +326,12 @@ describe("Guided shop view", () => {
 			const { unmount } = render(<ShoppingList planId={1} />);
 			await openGuided(user);
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 
 			unmount();
 			render(<ShoppingList planId={1} />);
 			await openGuided(user);
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 
 			getItem.mockRestore();
 			setItem.mockRestore();
@@ -359,9 +367,9 @@ describe("Guided shop view", () => {
 			expect(screen.getByText("Progress: 1 of 5 items checked")).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: "Checklist" }));
-			expect(itemCheckbox(/500 g chicken breast/i)).toBeChecked();
-			expect(itemCheckbox(/2 onions/i)).not.toBeChecked();
-			expect(screen.getByText(/500 g chicken breast/i).closest("li")).toHaveClass("opacity-50");
+			expect(itemCheckbox(/2 onions/i)).toBeChecked();
+			expect(itemCheckbox(/500 g chicken breast/i)).not.toBeChecked();
+			expect(screen.getByText(/2 onions/i).closest("li")).toHaveClass("opacity-50");
 		});
 
 		it("advances guided mode when the current item is ticked in the checklist", async () => {
@@ -369,20 +377,20 @@ describe("Guided shop view", () => {
 			render(<ShoppingList planId={1} />);
 			await openGuided(user);
 			await user.click(screen.getByRole("button", { name: "Checklist" }));
-			await user.click(itemCheckbox(/500 g chicken breast/i));
+			await user.click(itemCheckbox(/2 onions/i));
 
 			await user.click(screen.getByRole("button", { name: "Guided" }));
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: "Checklist" }));
-			expect(itemCheckbox(/500 g chicken breast/i)).toBeChecked();
-			await user.click(itemCheckbox(/500 g chicken breast/i));
-			expect(itemCheckbox(/500 g chicken breast/i)).not.toBeChecked();
+			expect(itemCheckbox(/2 onions/i)).toBeChecked();
+			await user.click(itemCheckbox(/2 onions/i));
+			expect(itemCheckbox(/2 onions/i)).not.toBeChecked();
 
 			await user.click(screen.getByRole("button", { name: "Guided" }));
-			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /tomatoes/i })).toBeInTheDocument();
 			await user.click(screen.getByRole("button", { name: /previous item/i }));
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(screen.queryByText("Done", { selector: "span" })).not.toBeInTheDocument();
 		});
 
@@ -400,7 +408,7 @@ describe("Guided shop view", () => {
 			await user.click(screen.getByRole("button", { name: "Guided" }));
 			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(screen.queryByText("Done", { selector: "span" })).not.toBeInTheDocument();
-			expect(screen.getByText("2 of 5")).toBeInTheDocument();
+			expect(screen.getByText("1 of 5")).toBeInTheDocument();
 		});
 	});
 
@@ -418,7 +426,7 @@ describe("Guided shop view", () => {
 
 			await user.click(screen.getByLabelText(/Hide pantry items/i));
 			expect(screen.queryByRole("heading", { name: /salt/i })).not.toBeInTheDocument();
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(screen.getByText("1 of 3")).toBeInTheDocument();
 			expect(screen.getByText("Progress: 0 of 3 items checked")).toBeInTheDocument();
 
@@ -494,6 +502,7 @@ describe("Guided shop view", () => {
 			});
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			await user.click(screen.getByRole("button", { name: "Guided" }));
+			await doneUntil(user, /chicken breast/i);
 
 			const open = screen.getByRole("link", { name: /Open at Tesco for chicken breast/i });
 			expect(open).toHaveAttribute("href", "https://www.tesco.com/groceries/en-GB/products/299608538");
@@ -504,8 +513,8 @@ describe("Guided shop view", () => {
 			expect(screen.getByText("Pinned")).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: /^Done/ }));
-			const onionLink = screen.getByRole("link", { name: /Open at Tesco for onions/i });
-			expect(onionLink).toHaveAttribute("href", "https://www.tesco.com/shop/en-GB/search?query=onions");
+			const saltLink = screen.getByRole("link", { name: /Open at Tesco for salt/i });
+			expect(saltLink).toHaveAttribute("href", "https://www.tesco.com/shop/en-GB/search?query=salt");
 			expect(screen.queryByText(/Pinned product/i)).not.toBeInTheDocument();
 		});
 
@@ -519,6 +528,7 @@ describe("Guided shop view", () => {
 			await waitFor(() => expect(api.getProductChoices).toHaveBeenCalled());
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			await user.click(screen.getByRole("button", { name: "Guided" }));
+			await doneUntil(user, /chicken breast/i);
 
 			expect(screen.getByText("Pinned product: Tesco product 299608538")).toBeInTheDocument();
 		});
@@ -536,6 +546,7 @@ describe("Guided shop view", () => {
 			await waitFor(() => expect(api.getProductChoices).toHaveBeenCalled());
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			await user.click(screen.getByRole("button", { name: "Guided" }));
+			await doneUntil(user, /chicken breast/i);
 
 			expect(screen.getByRole("link", { name: /Open at Tesco for chicken breast/i })).toHaveAttribute(
 				"href",
@@ -555,6 +566,7 @@ describe("Guided shop view", () => {
 			await waitFor(() => expect(api.getProductChoices).toHaveBeenCalledWith("tesco"));
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			await user.click(screen.getByRole("button", { name: "Guided" }));
+			await doneUntil(user, /chicken breast/i);
 
 			await user.selectOptions(screen.getByRole("combobox", { name: /Supermarket/i }), "sainsburys");
 			await waitFor(() => expect(api.getProductChoices).toHaveBeenCalledWith("sainsburys"));
@@ -579,9 +591,9 @@ describe("Guided shop view", () => {
 			await user.click(screen.getByRole("button", { name: "Guided" }));
 
 			expect(api.getProductChoices).not.toHaveBeenCalled();
-			expect(screen.getByRole("link", { name: /Open at Tesco for chicken breast/i })).toHaveAttribute(
+			expect(screen.getByRole("link", { name: /Open at Tesco for onions/i })).toHaveAttribute(
 				"href",
-				"https://www.tesco.com/shop/en-GB/search?query=chicken%20breast",
+				"https://www.tesco.com/shop/en-GB/search?query=onions",
 			);
 		});
 	});
@@ -702,7 +714,7 @@ describe("Guided shop view", () => {
 
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			expect(screen.getByRole("button", { name: "Guided" })).toHaveAttribute("aria-pressed", "true");
-			expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(screen.queryByRole("link", { name: /Search Tesco/i })).not.toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: "Checklist" }));
@@ -717,6 +729,42 @@ describe("Guided shop view", () => {
 			expect(screen.getByRole("button", { name: "Checklist" })).toHaveAttribute("aria-pressed", "true");
 			expect(screen.getAllByRole("link", { name: /Search Tesco/i })).toHaveLength(5);
 			expect(screen.queryByRole("link", { name: /Open at Tesco/i })).not.toBeInTheDocument();
+		});
+	});
+
+	describe("aisle order", () => {
+		it("walks produce, then meat, dairy, bakery, frozen, cupboard, other, and pantry last", async () => {
+			vi.mocked(api.getShoppingList).mockResolvedValue({
+				items: [
+					{ name: "cheddar", qty: 1, unit: null, isPantry: false },
+					{ name: "bread", qty: 1, unit: null, isPantry: false },
+					{ name: "chicken breast", qty: 1, unit: null, isPantry: false },
+					{ name: "onions", qty: 1, unit: null, isPantry: false },
+					{ name: "unicorn dust", qty: 1, unit: null, isPantry: false },
+					{ name: "salt", qty: null, unit: null, isPantry: true },
+					{ name: "frozen peas", qty: 1, unit: null, isPantry: false },
+					{ name: "rice", qty: 1, unit: null, isPantry: false },
+				],
+			});
+			const user = userEvent.setup();
+			render(<ShoppingList planId={1} />);
+			await openGuided(user);
+
+			const expected = [
+				/onions/i,
+				/chicken breast/i,
+				/cheddar/i,
+				/bread/i,
+				/frozen peas/i,
+				/rice/i,
+				/unicorn dust/i,
+				/salt/i,
+			];
+			for (const name of expected) {
+				expect(screen.getByRole("heading", { name })).toBeInTheDocument();
+				await user.click(screen.getByRole("button", { name: /^Done/ }));
+			}
+			expect(screen.getByRole("heading", { name: /Finished/i })).toBeInTheDocument();
 		});
 	});
 });
