@@ -17,6 +17,8 @@ import {
 import { indexRecipeSafe } from "./search/indexRecipe";
 import { searchRecipes } from "./search/searchRecipes";
 import { createImportRouter } from "./import";
+import { isValidRetailerSlug, type RetailerSlug } from "./lib/retailerUrlBuilder";
+import { parseRetailerProductUrl, validateOptionalLabel } from "./lib/retailerProductUrl";
 
 export const GENERIC_SERVER_ERROR = "Internal server error";
 export const SIGNUP_ACCEPTED_MESSAGE =
@@ -35,12 +37,20 @@ export const DEFAULT_LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_LOGIN_MAX = 15;
 export const DEFAULT_SIGNUP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const DEFAULT_SIGNUP_MAX = 10;
+export const DEFAULT_PRODUCT_CHOICE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_PRODUCT_CHOICE_MAX = 120;
+export const MAX_INGREDIENT_ID_FILTER = 200;
 
 export type AuthRateLimitOptions = {
 	loginWindowMs?: number;
 	loginMax?: number;
 	signupWindowMs?: number;
 	signupMax?: number;
+};
+
+export type ProductChoiceRateLimitOptions = {
+	windowMs?: number;
+	max?: number;
 };
 
 export type CreateAppOptions = {
@@ -51,6 +61,7 @@ export type CreateAppOptions = {
 	trustProxy?: number | false;
 	proxySharedSecret?: string | null;
 	authRateLimit?: AuthRateLimitOptions;
+	productChoiceRateLimit?: ProductChoiceRateLimitOptions;
 };
 
 export function resolveFrontendOrigin(env: NodeJS.ProcessEnv = process.env): string {
@@ -328,6 +339,89 @@ type RecipeItemRow = {
 type RecipeTagRow = { tag: { slug: string } };
 
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const POSITIVE_INT_STRING_REGEX = /^\d+$/;
+
+function parsePositiveInt(raw: unknown): number | null {
+	if (typeof raw === "number") {
+		return Number.isSafeInteger(raw) && raw > 0 ? raw : null;
+	}
+	if (typeof raw === "string") {
+		const trimmed = raw.trim();
+		if (!POSITIVE_INT_STRING_REGEX.test(trimmed)) return null;
+		const parsed = Number(trimmed);
+		return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null;
+	}
+	return null;
+}
+
+function parseIngredientIdsQuery(raw: unknown): { ok: true; ids: number[] | null } | { ok: false; error: string } {
+	if (raw === undefined || raw === null || raw === "") {
+		return { ok: true, ids: null };
+	}
+	if (typeof raw !== "string") {
+		return { ok: false, error: "ingredientIds must be a comma-separated list of positive integers" };
+	}
+	const parts = raw
+		.split(",")
+		.map((part) => part.trim())
+		.filter(Boolean);
+	if (parts.length === 0) {
+		return { ok: true, ids: null };
+	}
+	if (parts.length > MAX_INGREDIENT_ID_FILTER) {
+		return {
+			ok: false,
+			error: `ingredientIds cannot exceed ${MAX_INGREDIENT_ID_FILTER} items`,
+		};
+	}
+	const ids: number[] = [];
+	const seen = new Set<number>();
+	for (const part of parts) {
+		const id = parsePositiveInt(part);
+		if (id === null) {
+			return {
+				ok: false,
+				error: "ingredientIds must be a comma-separated list of positive integers",
+			};
+		}
+		if (!seen.has(id)) {
+			seen.add(id);
+			ids.push(id);
+		}
+	}
+	return { ok: true, ids };
+}
+
+type ProductChoiceRecord = {
+	ingredientId: number;
+	label: string | null;
+	updatedAt: Date;
+	retailer: { slug: string; name: string };
+	retailerProduct: {
+		id: number;
+		productId: string;
+		name: string;
+		productUrl: string | null;
+	} | null;
+};
+
+function formatProductChoice(choice: ProductChoiceRecord) {
+	if (!choice.retailerProduct || !choice.retailerProduct.productUrl) {
+		return null;
+	}
+	return {
+		ingredientId: choice.ingredientId,
+		retailerSlug: choice.retailer.slug as RetailerSlug,
+		label: choice.label,
+		product: {
+			id: choice.retailerProduct.id,
+			productId: choice.retailerProduct.productId,
+			name: choice.retailerProduct.name,
+			productUrl: choice.retailerProduct.productUrl,
+		},
+		updatedAt: choice.updatedAt.toISOString(),
+	};
+}
 
 export function createApp(options: CreateAppOptions = {}): Express {
 	const env = options.env ?? process.env;
@@ -378,6 +472,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		legacyHeaders: false,
 		keyGenerator: authRateLimitKey,
 		message: { error: "Too many signup attempts. Please try again later." },
+	});
+
+	const productChoiceLimiter = rateLimit({
+		windowMs: options.productChoiceRateLimit?.windowMs ?? DEFAULT_PRODUCT_CHOICE_WINDOW_MS,
+		limit: options.productChoiceRateLimit?.max ?? DEFAULT_PRODUCT_CHOICE_MAX,
+		standardHeaders: "draft-8",
+		legacyHeaders: false,
+		keyGenerator: authRateLimitKey,
+		message: { error: "Too many product choice requests. Please try again later." },
 	});
 
 	// ----- Routes -----
@@ -666,7 +769,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			const totals = new Map<string, { qty: number; unit: string | null; isPantry: boolean }>();
+			const totals = new Map<
+				string,
+				{ ingredientId: number; name: string; qty: number; unit: string | null; isPantry: boolean }
+			>();
 
 			for (const planItem of plan.items) {
 				const baseServings = planItem.recipe.servings ?? 2;
@@ -675,6 +781,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				for (const ri of planItem.recipe.items) {
 					const key = ri.ingredient.name + "|" + (ri.unit ?? "");
 					const cur = totals.get(key) ?? {
+						ingredientId: ri.ingredient.id,
+						name: ri.ingredient.name,
 						qty: 0,
 						unit: ri.unit ?? null,
 						isPantry: ri.ingredient.isPantry,
@@ -684,15 +792,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				}
 			}
 
-			const items = [...totals.entries()].map(([key, v]) => {
-				const [name] = key.split("|");
-				return {
-					name,
-					qty: v.qty > 0 ? Math.round(v.qty * 100) / 100 : null,
-					unit: v.unit,
-					isPantry: v.isPantry,
-				};
-			});
+			const items = [...totals.values()].map((v) => ({
+				ingredientId: v.ingredientId,
+				name: v.name,
+				qty: v.qty > 0 ? Math.round(v.qty * 100) / 100 : null,
+				unit: v.unit,
+				isPantry: v.isPantry,
+			}));
 
 			return res.json({ items });
 		} catch (err: unknown) {
@@ -835,6 +941,264 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			return sendServerError(res, err, "DELETE /api/favourites/:recipeId", true);
 		}
 	});
+
+	// ----- Product Choice Routes -----
+	app.get("/api/product-choices", authenticate, async (req: Request, res: Response) => {
+		try {
+			const rawRetailer = req.query.retailer;
+			let retailerSlug: RetailerSlug | null = null;
+			if (rawRetailer !== undefined && rawRetailer !== "") {
+				if (typeof rawRetailer !== "string" || !isValidRetailerSlug(rawRetailer)) {
+					return res.status(400).json({ error: "Unsupported retailer" });
+				}
+				retailerSlug = rawRetailer;
+			}
+
+			const parsedIds = parseIngredientIdsQuery(req.query.ingredientIds);
+			if (!parsedIds.ok) {
+				return res.status(400).json({ error: parsedIds.error });
+			}
+
+			const rows = await prisma.userProductChoice.findMany({
+				where: {
+					userId: req.auth!.user.id,
+					retailerProductId: { not: null },
+					...(retailerSlug ? { retailer: { slug: retailerSlug } } : {}),
+					...(parsedIds.ids ? { ingredientId: { in: parsedIds.ids } } : {}),
+				},
+				include: {
+					retailer: { select: { slug: true, name: true } },
+					retailerProduct: {
+						select: { id: true, productId: true, name: true, productUrl: true },
+					},
+				},
+				orderBy: { updatedAt: "desc" },
+			});
+
+			const choices = rows
+				.map(formatProductChoice)
+				.filter((choice): choice is NonNullable<typeof choice> => choice !== null);
+
+			return res.json({ choices });
+		} catch (err: unknown) {
+			return sendServerError(res, err, "GET /api/product-choices", true);
+		}
+	});
+
+	app.get(
+		"/api/product-choices/:ingredientId/:retailerSlug",
+		authenticate,
+		async (req: Request, res: Response) => {
+			try {
+				const ingredientId = parsePositiveInt(req.params.ingredientId);
+				if (ingredientId === null) {
+					return res.status(400).json({ error: "Invalid ingredient ID" });
+				}
+
+				const retailerSlug = req.params.retailerSlug;
+				if (typeof retailerSlug !== "string" || !isValidRetailerSlug(retailerSlug)) {
+					return res.status(400).json({ error: "Unsupported retailer" });
+				}
+
+				const retailer = await prisma.retailer.findUnique({
+					where: { slug: retailerSlug },
+					select: { id: true },
+				});
+				if (!retailer) {
+					return res.status(404).json({ error: "Retailer not found" });
+				}
+
+				const row = await prisma.userProductChoice.findUnique({
+					where: {
+						userId_ingredientId_retailerId: {
+							userId: req.auth!.user.id,
+							ingredientId,
+							retailerId: retailer.id,
+						},
+					},
+					include: {
+						retailer: { select: { slug: true, name: true } },
+						retailerProduct: {
+							select: { id: true, productId: true, name: true, productUrl: true },
+						},
+					},
+				});
+
+				return res.json({ choice: row ? formatProductChoice(row) : null });
+			} catch (err: unknown) {
+				return sendServerError(
+					res,
+					err,
+					"GET /api/product-choices/:ingredientId/:retailerSlug",
+					true,
+				);
+			}
+		},
+	);
+
+	app.put(
+		"/api/product-choices",
+		productChoiceLimiter,
+		authenticate,
+		async (req: Request, res: Response) => {
+			try {
+				if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+					return res.status(400).json({ error: "Invalid request body" });
+				}
+
+				const body = req.body as Record<string, unknown>;
+				const ingredientId = parsePositiveInt(body.ingredientId);
+				if (ingredientId === null) {
+					return res
+						.status(400)
+						.json({ error: "ingredientId must be a positive integer" });
+				}
+
+				const retailerSlug = body.retailerSlug;
+				if (typeof retailerSlug !== "string" || !isValidRetailerSlug(retailerSlug)) {
+					return res.status(400).json({ error: "Unsupported retailer" });
+				}
+
+				const parsedUrl = parseRetailerProductUrl(retailerSlug, body.productUrl);
+				if (!parsedUrl.ok) {
+					return res.status(400).json({ error: parsedUrl.error });
+				}
+
+				const labelResult = validateOptionalLabel(body.label);
+				if (!labelResult.ok) {
+					return res.status(400).json({ error: labelResult.error });
+				}
+
+				const [ingredient, retailer] = await Promise.all([
+					prisma.ingredient.findUnique({
+						where: { id: ingredientId },
+						select: { id: true },
+					}),
+					prisma.retailer.findUnique({
+						where: { slug: retailerSlug },
+						select: { id: true },
+					}),
+				]);
+
+				if (!ingredient) {
+					return res.status(404).json({ error: "Ingredient not found" });
+				}
+				if (!retailer) {
+					return res.status(404).json({ error: "Retailer not found" });
+				}
+
+				const product = await prisma.retailerProduct.upsert({
+					where: {
+						retailerId_productId: {
+							retailerId: retailer.id,
+							productId: parsedUrl.product.productId,
+						},
+					},
+					update: {
+						productUrl: parsedUrl.product.canonicalUrl,
+					},
+					create: {
+						retailerId: retailer.id,
+						productId: parsedUrl.product.productId,
+						name: parsedUrl.product.derivedName,
+						productUrl: parsedUrl.product.canonicalUrl,
+					},
+				});
+
+				const choice = await prisma.userProductChoice.upsert({
+					where: {
+						userId_ingredientId_retailerId: {
+							userId: req.auth!.user.id,
+							ingredientId,
+							retailerId: retailer.id,
+						},
+					},
+					update: {
+						retailerProductId: product.id,
+						label: labelResult.label,
+					},
+					create: {
+						userId: req.auth!.user.id,
+						ingredientId,
+						retailerId: retailer.id,
+						retailerProductId: product.id,
+						label: labelResult.label,
+					},
+					include: {
+						retailer: { select: { slug: true, name: true } },
+						retailerProduct: {
+							select: { id: true, productId: true, name: true, productUrl: true },
+						},
+					},
+				});
+
+				return res.json({ choice: formatProductChoice(choice) });
+			} catch (err: unknown) {
+				return sendServerError(res, err, "PUT /api/product-choices", true);
+			}
+		},
+	);
+
+	app.delete(
+		"/api/product-choices/:ingredientId/:retailerSlug",
+		productChoiceLimiter,
+		authenticate,
+		async (req: Request, res: Response) => {
+			try {
+				const ingredientId = parsePositiveInt(req.params.ingredientId);
+				if (ingredientId === null) {
+					return res.status(400).json({ error: "Invalid ingredient ID" });
+				}
+
+				const retailerSlug = req.params.retailerSlug;
+				if (typeof retailerSlug !== "string" || !isValidRetailerSlug(retailerSlug)) {
+					return res.status(400).json({ error: "Unsupported retailer" });
+				}
+
+				const retailer = await prisma.retailer.findUnique({
+					where: { slug: retailerSlug },
+					select: { id: true },
+				});
+				if (!retailer) {
+					return res.status(404).json({ error: "Retailer not found" });
+				}
+
+				const existing = await prisma.userProductChoice.findUnique({
+					where: {
+						userId_ingredientId_retailerId: {
+							userId: req.auth!.user.id,
+							ingredientId,
+							retailerId: retailer.id,
+						},
+					},
+					select: { userId: true },
+				});
+
+				if (!existing) {
+					return res.status(404).json({ error: "Product choice not found" });
+				}
+
+				await prisma.userProductChoice.delete({
+					where: {
+						userId_ingredientId_retailerId: {
+							userId: req.auth!.user.id,
+							ingredientId,
+							retailerId: retailer.id,
+						},
+					},
+				});
+
+				return res.json({ ok: true, ingredientId, retailerSlug });
+			} catch (err: unknown) {
+				return sendServerError(
+					res,
+					err,
+					"DELETE /api/product-choices/:ingredientId/:retailerSlug",
+					true,
+				);
+			}
+		},
+	);
 
 	// ----- Auth Routes -----
 	app.post("/api/auth/signup", signupLimiter, async (req: Request, res: Response) => {

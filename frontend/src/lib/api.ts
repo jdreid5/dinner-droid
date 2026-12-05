@@ -1,4 +1,5 @@
-import type { Recipe, Plan, ShoppingListItem, User, FavouriteRecipe } from "@/app/types/recipe";
+import type { Recipe, Plan, ShoppingListItem, User, FavouriteRecipe, ProductChoice } from "@/app/types/recipe";
+import type { RetailerSlug } from "@/lib/retailer";
 
 export class ApiError extends Error {
 	constructor(
@@ -231,6 +232,68 @@ export async function removeFavourite(recipeId: number): Promise<{ ok: boolean; 
 	});
 	if (!res.ok) {
 		throw await apiError(res, "Failed to remove favourite");
+	}
+	return res.json();
+}
+
+// ----- Product Choices -----
+
+export async function getProductChoices(
+	retailer?: RetailerSlug,
+	ingredientIds?: number[],
+): Promise<{ choices: ProductChoice[] }> {
+	const params = new URLSearchParams();
+	if (retailer) {
+		params.set("retailer", retailer);
+	}
+	if (ingredientIds && ingredientIds.length > 0) {
+		params.set("ingredientIds", ingredientIds.join(","));
+	}
+	const qs = params.toString();
+	const url = `${getApiBase()}/api/product-choices${qs ? `?${qs}` : ""}`;
+	const res = await fetch(url, {
+		cache: "no-store",
+		headers: { ...(await authHeaders()) },
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to fetch product choices");
+	}
+	return res.json();
+}
+
+export async function upsertProductChoice(input: {
+	ingredientId: number;
+	retailerSlug: RetailerSlug;
+	productUrl: string;
+	label?: string | null;
+}): Promise<{ choice: ProductChoice }> {
+	const res = await fetch(`${getApiBase()}/api/product-choices`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify(input),
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to pin product");
+	}
+	return res.json();
+}
+
+export async function clearProductChoice(
+	ingredientId: number,
+	retailerSlug: RetailerSlug,
+): Promise<{ ok: boolean; ingredientId: number; retailerSlug: RetailerSlug }> {
+	const res = await fetch(
+		`${getApiBase()}/api/product-choices/${ingredientId}/${encodeURIComponent(retailerSlug)}`,
+		{
+			method: "DELETE",
+			headers: { ...(await authHeaders()) },
+			credentials: "same-origin",
+		},
+	);
+	if (!res.ok) {
+		throw await apiError(res, "Failed to clear pinned product");
 	}
 	return res.json();
 }

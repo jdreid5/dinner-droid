@@ -1,9 +1,18 @@
 "use client";
 
-import { useState, useEffect, useCallback, useSyncExternalStore } from "react";
-import type { ShoppingListItem } from "@/app/types/recipe";
-import { getShoppingList } from "@/lib/api";
-import { Button, Input, SectionHeading, Select } from "@/app/components/ui";
+import { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import Link from "next/link";
+import type { ProductChoice, ShoppingListItem } from "@/app/types/recipe";
+import {
+	ApiError,
+	clearProductChoice,
+	getProductChoices,
+	getShoppingList,
+	getUserFacingErrorMessage,
+	upsertProductChoice,
+} from "@/lib/api";
+import { useOptionalAuth } from "@/app/context/AuthContext";
+import { Badge, Button, Input, SectionHeading, Select } from "@/app/components/ui";
 import {
 	buildRetailerSearchUrl,
 	DEFAULT_RETAILER,
@@ -23,6 +32,17 @@ import {
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
 const MIN_PORTIONS = 1;
 const MAX_PORTIONS = 10;
+const MAX_PRODUCT_URL_LENGTH = 500;
+const MAX_PRODUCT_LABEL_LENGTH = 120;
+
+const PRODUCT_URL_PLACEHOLDERS: Record<RetailerSlug, string> = {
+	tesco: "https://www.tesco.com/groceries/en-GB/products/...",
+	sainsburys: "https://www.sainsburys.co.uk/gol-ui/product/...",
+	ocado: "https://www.ocado.com/products/...",
+	asda: "https://groceries.asda.com/product/...",
+	morrisons: "https://groceries.morrisons.com/products/...",
+	waitrose: "https://www.waitrose.com/ecom/products/...",
+};
 
 const retailerListeners = new Set<() => void>();
 
@@ -62,6 +82,10 @@ function getRetailerServerSnapshot(): RetailerSlug {
 
 const itemKey = (item: ShoppingListItem) =>
 	`${item.name}|${item.unit ?? ""}`;
+
+function isSafeHttpsUrl(url: string | null | undefined): url is string {
+	return typeof url === "string" && url.startsWith("https://");
+}
 
 function escapeCsvValue(value: string | number | null | undefined) {
 	const stringValue = value == null ? "" : String(value);
@@ -105,6 +129,7 @@ type ViewMode = "default" | "shop";
 const ALL_RETAILERS = getAllRetailers();
 
 export default function ShoppingList({ planId }: { planId: number }) {
+	const auth = useOptionalAuth();
 	const [portions, setPortions] = useState(2);
 	const [items, setItems] = useState<ShoppingListItem[]>([]);
 	const [checked, setChecked] = useState<Set<string>>(new Set());
@@ -112,6 +137,23 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	const [error, setError] = useState<string | null>(null);
 	const [viewMode, setViewMode] = useState<ViewMode>("default");
 	const [hidePantry, setHidePantry] = useState(false);
+
+	// Product pin state (keyed by retailer slug -> ingredientId -> ProductChoice)
+	const [choicesByRetailer, setChoicesByRetailer] = useState<
+		Partial<Record<RetailerSlug, Record<number, ProductChoice>>>
+	>({});
+	const [sessionExpired, setSessionExpired] = useState(false);
+	const [editingKey, setEditingKey] = useState<string | null>(null);
+	const [pinUrlInput, setPinUrlInput] = useState("");
+	const [pinLabelInput, setPinLabelInput] = useState("");
+	const [pinError, setPinError] = useState<string | null>(null);
+	const [pinSaving, setPinSaving] = useState(false);
+	const [clearingKey, setClearingKey] = useState<string | null>(null);
+	const [itemActionErrors, setItemActionErrors] = useState<Record<string, string>>({});
+	const [liveAnnouncement, setLiveAnnouncement] = useState("");
+
+	const urlInputRef = useRef<HTMLInputElement | null>(null);
+	const triggerButtonRefs = useRef<Record<string, HTMLButtonElement | null>>({});
 
 	const storedRetailer = useSyncExternalStore(
 		subscribeRetailer,
@@ -122,7 +164,15 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	const selectedRetailer = fallbackRetailer ?? storedRetailer;
 	const currentRetailer = RETAILERS[selectedRetailer];
 
+	const isSignedIn = Boolean(auth?.user) && !sessionExpired;
+	const isExplicitlyLoggedOut =
+		(auth !== null && !auth.loading && !auth.user) || sessionExpired;
+	const activeChoices = isSignedIn ? (choicesByRetailer[selectedRetailer] ?? {}) : {};
+
 	const handleRetailerChange = (slug: RetailerSlug) => {
+		setEditingKey(null);
+		setPinError(null);
+		setItemActionErrors({});
 		try {
 			window.localStorage.setItem(RETAILER_STORAGE_KEY, slug);
 			setFallbackRetailer(null);
@@ -132,22 +182,65 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		}
 	};
 
-	const fetchList = useCallback(async (p: number) => {
-		setLoading(true);
-		setError(null);
-		try {
-			const data = await getShoppingList(planId, p);
-			setItems(data.items);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Something went wrong");
-		} finally {
-			setLoading(false);
-		}
-	}, [planId]);
+	useEffect(() => {
+		let cancelled = false;
+		getShoppingList(planId, portions)
+			.then((data) => {
+				if (cancelled) return;
+				setItems(data.items);
+				setError(null);
+			})
+			.catch((err: unknown) => {
+				if (cancelled) return;
+				setError(err instanceof Error ? err.message : "Something went wrong");
+			})
+			.finally(() => {
+				if (!cancelled) {
+					setLoading(false);
+				}
+			});
+
+		return () => {
+			cancelled = true;
+		};
+	}, [planId, portions]);
+
+	const authUserId = auth?.user?.id ?? null;
 
 	useEffect(() => {
-		fetchList(portions);
-	}, [portions, fetchList]);
+		if (!authUserId || sessionExpired) {
+			return;
+		}
+		let cancelled = false;
+		getProductChoices(selectedRetailer)
+			.then(({ choices }) => {
+				if (cancelled) return;
+				const mapped: Record<number, ProductChoice> = {};
+				for (const choice of choices) {
+					mapped[choice.ingredientId] = choice;
+				}
+				setChoicesByRetailer((prev) => ({
+					...prev,
+					[selectedRetailer]: mapped,
+				}));
+			})
+			.catch((err: unknown) => {
+				if (cancelled) return;
+				if (err instanceof ApiError && err.status === 401) {
+					setSessionExpired(true);
+				}
+			});
+
+		return () => {
+			cancelled = true;
+		};
+	}, [authUserId, selectedRetailer, sessionExpired]);
+
+	useEffect(() => {
+		if (editingKey !== null) {
+			urlInputRef.current?.focus();
+		}
+	}, [editingKey]);
 
 	const toggleItem = (key: string) => {
 		setChecked((prev) => {
@@ -168,7 +261,12 @@ export default function ShoppingList({ planId }: { planId: number }) {
 
 	const updatePortions = (nextPortions: number) => {
 		if (!Number.isInteger(nextPortions)) return;
-		setPortions(Math.min(MAX_PORTIONS, Math.max(MIN_PORTIONS, nextPortions)));
+		const clamped = Math.min(MAX_PORTIONS, Math.max(MIN_PORTIONS, nextPortions));
+		if (clamped !== portions) {
+			setLoading(true);
+			setError(null);
+			setPortions(clamped);
+		}
 	};
 
 	const decrementPortions = () => updatePortions(portions - 1);
@@ -196,10 +294,9 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		URL.revokeObjectURL(url);
 	};
 
-
 	const handleCopyText = async () => {
-		const allShoppingItems = items.filter(i => !i.isPantry);
-		const allPantryItems = items.filter(i => i.isPantry);
+		const allShoppingItems = items.filter((i) => !i.isPantry);
+		const allPantryItems = items.filter((i) => i.isPantry);
 		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
 		try {
 			await navigator.clipboard.writeText(text);
@@ -209,8 +306,8 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	};
 
 	const handleShare = async () => {
-		const allShoppingItems = items.filter(i => !i.isPantry);
-		const allPantryItems = items.filter(i => i.isPantry);
+		const allShoppingItems = items.filter((i) => !i.isPantry);
+		const allPantryItems = items.filter((i) => i.isPantry);
 		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
 		if (navigator.share) {
 			try {
@@ -226,6 +323,118 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		}
 	};
 
+	const openPinEditor = (key: string, existingChoice?: ProductChoice) => {
+		setEditingKey(key);
+		setPinUrlInput(existingChoice?.product.productUrl ?? "");
+		setPinLabelInput(existingChoice?.label ?? "");
+		setPinError(null);
+		setItemActionErrors((prev) => {
+			if (!(key in prev)) return prev;
+			const next = { ...prev };
+			delete next[key];
+			return next;
+		});
+	};
+
+	const closePinEditor = (restoreFocusForKey?: string) => {
+		setEditingKey(null);
+		setPinUrlInput("");
+		setPinLabelInput("");
+		setPinError(null);
+		if (restoreFocusForKey) {
+			queueMicrotask(() => {
+				triggerButtonRefs.current[restoreFocusForKey]?.focus();
+			});
+		}
+	};
+
+	const handleSavePin = async (
+		event: React.FormEvent<HTMLFormElement>,
+		item: ShoppingListItem,
+		key: string,
+	) => {
+		event.preventDefault();
+		if (item.ingredientId === undefined) return;
+
+		const trimmedUrl = pinUrlInput.trim();
+		if (!trimmedUrl) {
+			setPinError("Please paste a product URL.");
+			urlInputRef.current?.focus();
+			return;
+		}
+
+		setPinSaving(true);
+		setPinError(null);
+		try {
+			const { choice } = await upsertProductChoice({
+				ingredientId: item.ingredientId,
+				retailerSlug: selectedRetailer,
+				productUrl: trimmedUrl,
+				label: pinLabelInput.trim() || null,
+			});
+			setChoicesByRetailer((prev) => ({
+				...prev,
+				[selectedRetailer]: {
+					...(prev[selectedRetailer] ?? {}),
+					[item.ingredientId!]: choice,
+				},
+			}));
+			setLiveAnnouncement(`Pinned ${currentRetailer.name} product for ${item.name}.`);
+			closePinEditor(key);
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				setSessionExpired(true);
+				closePinEditor();
+				return;
+			}
+			setPinError(getUserFacingErrorMessage(err, "Could not pin product."));
+			urlInputRef.current?.focus();
+		} finally {
+			setPinSaving(false);
+		}
+	};
+
+	const handleClearPin = async (item: ShoppingListItem, key: string) => {
+		if (item.ingredientId === undefined) return;
+		const ingredientId = item.ingredientId;
+		setClearingKey(key);
+		setItemActionErrors((prev) => {
+			if (!(key in prev)) return prev;
+			const next = { ...prev };
+			delete next[key];
+			return next;
+		});
+		try {
+			await clearProductChoice(ingredientId, selectedRetailer);
+			setChoicesByRetailer((prev) => {
+				const retailerMap = { ...(prev[selectedRetailer] ?? {}) };
+				delete retailerMap[ingredientId];
+				return {
+					...prev,
+					[selectedRetailer]: retailerMap,
+				};
+			});
+			if (editingKey === key) {
+				closePinEditor();
+			}
+			setLiveAnnouncement(`Cleared pinned ${currentRetailer.name} product for ${item.name}.`);
+			queueMicrotask(() => {
+				triggerButtonRefs.current[key]?.focus();
+			});
+		} catch (err) {
+			if (err instanceof ApiError && err.status === 401) {
+				setSessionExpired(true);
+				return;
+			}
+			setItemActionErrors((prev) => ({
+				...prev,
+				[key]: getUserFacingErrorMessage(err, "Could not clear pinned product."),
+			}));
+		} finally {
+			setClearingKey(null);
+		}
+	};
+
 	const renderSection = (title: string, sectionItems: ShoppingListItem[]) => {
 		if (sectionItems.length === 0) return null;
 
@@ -238,43 +447,208 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					{sectionItems.map((item) => {
 						const key = itemKey(item);
 						const isChecked = checked.has(key);
-						
+						const ingredientId = item.ingredientId;
+						const canPin = isShopMode && isSignedIn && ingredientId !== undefined;
+						const rawChoice =
+							canPin && ingredientId !== undefined
+								? activeChoices[ingredientId]
+								: undefined;
+						const pinnedChoice =
+							rawChoice && isSafeHttpsUrl(rawChoice.product.productUrl)
+								? rawChoice
+								: undefined;
+						const pinnedDisplayName = pinnedChoice
+							? pinnedChoice.label || pinnedChoice.product.name
+							: null;
+						const isEditing = editingKey === key;
+						const isClearing = clearingKey === key;
+						const actionError = itemActionErrors[key];
+						const safeDomId = key.replace(/[^a-zA-Z0-9_-]/g, "-");
+						const urlInputId = `pin-url-${safeDomId}`;
+						const labelInputId = `pin-label-${safeDomId}`;
+						const errorId = `pin-error-${safeDomId}`;
+
 						return (
-							<li key={key}>
-								<label
-									className={`flex cursor-pointer items-center gap-3 rounded-md px-3 py-2 transition-colors hover:bg-surface ${
-										isChecked ? "opacity-50" : ""
-									}`}
-								>
-									<input
-										type="checkbox"
-										checked={isChecked}
-										onChange={() => toggleItem(key)}
-										className="h-4 w-4 flex-shrink-0 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-									/>
-									<span
-										className={`flex-1 text-sm text-ink ${
-											isChecked ? "line-through" : ""
-										}`}
-									>
-										{formatQty(item)}
-									</span>
-									{isShopMode && (
-										<a
-											href={buildRetailerSearchUrl(
-												selectedRetailer,
-												normalizeIngredientForSearch(item.name)
-											)}
-											target="_blank"
-											rel="noopener noreferrer"
-											aria-label={`Search ${currentRetailer.name} for ${item.name}`}
-											className="flex-shrink-0 text-xs text-accent underline hover:text-accent/80"
-											onClick={(e) => e.stopPropagation()}
+							<li
+								key={key}
+								className={`rounded-md px-3 py-2 transition-colors hover:bg-surface ${
+									isChecked ? "opacity-50" : ""
+								}`}
+							>
+								<div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+									<label className="flex min-w-0 flex-1 cursor-pointer items-center gap-3">
+										<input
+											type="checkbox"
+											checked={isChecked}
+											onChange={() => toggleItem(key)}
+											className="h-4 w-4 flex-shrink-0 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+										/>
+										<span
+											className={`text-sm text-ink ${
+												isChecked ? "line-through" : ""
+											}`}
 										>
-											Search
-										</a>
+											{formatQty(item)}
+										</span>
+									</label>
+									{isShopMode && (
+										<div className="flex flex-wrap items-center gap-2">
+											{pinnedChoice ? (
+												<>
+													<Badge variant="accent">Pinned</Badge>
+													<a
+														href={pinnedChoice.product.productUrl}
+														target="_blank"
+														rel="noopener noreferrer"
+														aria-label={`Open pinned ${currentRetailer.name} product for ${item.name}${pinnedDisplayName ? `: ${pinnedDisplayName}` : ""}`}
+														className="max-w-[14rem] truncate text-xs font-medium text-accent underline hover:text-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+													>
+														{pinnedDisplayName || "View product"}
+													</a>
+													<button
+														ref={(el) => {
+															triggerButtonRefs.current[key] = el;
+														}}
+														type="button"
+														onClick={() => openPinEditor(key, pinnedChoice)}
+														aria-label={`Change pinned ${currentRetailer.name} product for ${item.name}`}
+														aria-expanded={isEditing}
+														className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted underline hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+													>
+														Change
+													</button>
+													<button
+														type="button"
+														onClick={() => handleClearPin(item, key)}
+														disabled={isClearing}
+														aria-label={`Clear pinned ${currentRetailer.name} product for ${item.name}`}
+														className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted underline hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+													>
+														{isClearing ? "Clearing..." : "Clear"}
+													</button>
+												</>
+											) : (
+												<>
+													<a
+														href={buildRetailerSearchUrl(
+															selectedRetailer,
+															normalizeIngredientForSearch(item.name),
+														)}
+														target="_blank"
+														rel="noopener noreferrer"
+														aria-label={`Search ${currentRetailer.name} for ${item.name}`}
+														className="flex-shrink-0 text-xs text-accent underline hover:text-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+													>
+														Search
+													</a>
+													{canPin && (
+														<button
+															ref={(el) => {
+																triggerButtonRefs.current[key] = el;
+															}}
+															type="button"
+															onClick={() => openPinEditor(key)}
+															aria-label={`Pin ${currentRetailer.name} product for ${item.name}`}
+															aria-expanded={isEditing}
+															className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted underline hover:text-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+														>
+															Pin product
+														</button>
+													)}
+												</>
+											)}
+										</div>
 									)}
-								</label>
+								</div>
+
+								{actionError && (
+									<p
+										role="alert"
+										className="mt-1.5 pl-7 text-xs text-red-600 dark:text-red-400"
+									>
+										{actionError}
+									</p>
+								)}
+
+								{canPin && isEditing && (
+									<form
+										onSubmit={(e) => handleSavePin(e, item, key)}
+										onKeyDown={(e) => {
+											if (e.key === "Escape") {
+												e.preventDefault();
+												closePinEditor(key);
+											}
+										}}
+										aria-label={`Pin ${currentRetailer.name} product for ${item.name}`}
+										className="mt-2 ml-7 space-y-2 rounded-md border border-border bg-background p-3"
+									>
+										<div>
+											<label
+												htmlFor={urlInputId}
+												className="mb-1 block text-xs font-medium text-ink"
+											>
+												{currentRetailer.name} product URL
+											</label>
+											<Input
+												ref={urlInputRef}
+												id={urlInputId}
+												type="url"
+												required
+												maxLength={MAX_PRODUCT_URL_LENGTH}
+												value={pinUrlInput}
+												onChange={(e) => setPinUrlInput(e.target.value)}
+												placeholder={PRODUCT_URL_PLACEHOLDERS[selectedRetailer]}
+												aria-invalid={Boolean(pinError)}
+												aria-describedby={pinError ? errorId : undefined}
+												className="py-1.5 text-xs"
+											/>
+										</div>
+										<div>
+											<label
+												htmlFor={labelInputId}
+												className="mb-1 block text-xs font-medium text-ink"
+											>
+												Label (optional)
+											</label>
+											<Input
+												id={labelInputId}
+												type="text"
+												maxLength={MAX_PRODUCT_LABEL_LENGTH}
+												value={pinLabelInput}
+												onChange={(e) => setPinLabelInput(e.target.value)}
+												placeholder="e.g. Free-range 500g"
+												className="py-1.5 text-xs"
+											/>
+										</div>
+										{pinError && (
+											<p
+												id={errorId}
+												role="alert"
+												className="text-xs text-red-600 dark:text-red-400"
+											>
+												{pinError}
+											</p>
+										)}
+										<div className="flex items-center gap-2">
+											<Button
+												type="submit"
+												size="sm"
+												disabled={pinSaving}
+											>
+												{pinSaving ? "Saving..." : "Save pin"}
+											</Button>
+											<Button
+												type="button"
+												variant="outline"
+												size="sm"
+												onClick={() => closePinEditor(key)}
+												disabled={pinSaving}
+											>
+												Cancel
+											</Button>
+										</div>
+									</form>
+								)}
 							</li>
 						);
 					})}
@@ -287,6 +661,10 @@ export default function ShoppingList({ planId }: { planId: number }) {
 
 	return (
 		<div>
+			<div className="sr-only" role="status" aria-live="polite">
+				{liveAnnouncement}
+			</div>
+
 			<div className="mb-6 space-y-3">
 				<div className="flex flex-wrap items-center gap-3">
 					<div className="flex items-center gap-2">
@@ -349,7 +727,11 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					<Button
 						variant={viewMode === "shop" ? "primary" : "outline"}
 						size="sm"
-						onClick={() => setViewMode(viewMode === "shop" ? "default" : "shop")}
+						onClick={() => {
+							setEditingKey(null);
+							setPinError(null);
+							setViewMode(viewMode === "shop" ? "default" : "shop");
+						}}
 						disabled={!canExportCsv}
 					>
 						{viewMode === "shop" ? "Exit Shop Mode" : `Shop at ${currentRetailer.name}`}
@@ -393,6 +775,18 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					<div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-surface px-3 py-2 text-sm text-muted">
 						<span>
 							Shopping at <strong className="font-medium text-ink">{currentRetailer.name}</strong>
+							{isExplicitlyLoggedOut && (
+								<>
+									{" — "}
+									<Link
+										href="/login"
+										className="text-accent underline hover:text-accent/80"
+									>
+										Log in
+									</Link>{" "}
+									to pin products
+								</>
+							)}
 						</span>
 						<span>Progress: {checkedCount} of {totalItems} items checked</span>
 					</div>

@@ -12,6 +12,7 @@
     "start": "node dist/server.js",
     "dev": "ts-node server.ts",
     "search:reindex": "ts-node search/reindexAll.ts",
+    "pretest": "node -e \"const fs=require('fs'),cp=require('child_process');const p='node_modules/.prisma/client/default.js';if(!fs.existsSync(p)||fs.readFileSync(p,'utf8').includes('did not initialize yet')){cp.execSync('npx prisma generate',{stdio:'inherit',env:{...process.env,DATABASE_URL:process.env.DATABASE_URL||'file:./prisma/dev.db'}})}\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"
