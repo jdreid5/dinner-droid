@@ -19,14 +19,21 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY prisma ./prisma
-COPY prisma.config.ts ./
+# tsconfig.json must be present before `prisma generate`: without it the
+# prisma-client generator emits relative imports with `.ts` extensions, and
+# `tsc` preserves those in require() calls which Node cannot resolve at runtime.
+COPY prisma.config.ts tsconfig.json ./
 # DATABASE_URL is only needed so Prisma can load prisma.config.ts during generate.
-RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate
+RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate \
+    && ! grep -R --include='*.ts' -n "from \".*\\.ts\"" generated/prisma >/dev/null \
+    && echo "Prisma client imports have no .ts extensions"
 
-COPY tsconfig.json server.ts app.ts auth.ts import.ts ./
+COPY server.ts app.ts auth.ts import.ts ./
 COPY search ./search
 COPY lib ./lib
-RUN npx tsc
+RUN npx tsc \
+    && test -f dist/generated/prisma/internal/class.js \
+    && node -e "require('./dist/generated/prisma/client'); console.log('compiled prisma client loads')"
 
 # ---------- Runtime ----------
 FROM base AS runtime

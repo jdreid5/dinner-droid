@@ -43,6 +43,6 @@
 
 	"esModuleInterop": true,
   },
-  "include": ["server.ts", "app.ts", "auth.ts", "import.ts", "search/**/*.ts", "lib/**/*.ts"],
+  "include": ["server.ts", "app.ts", "auth.ts", "import.ts", "search/**/*.ts", "lib/**/*.ts", "generated/prisma/**/*.ts"],
   "exclude": ["**/*.test.ts"]
 }
