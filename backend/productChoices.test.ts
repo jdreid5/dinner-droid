@@ -4,7 +4,8 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import request from "supertest";
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "./generated/prisma/client";
+import { createPrismaClient } from "./lib/prisma";
 import { createApp, GENERIC_SERVER_ERROR } from "./app";
 import { COOKIE_NAME, hashPassword } from "./auth";
 import { getAllRetailers } from "./lib/retailerUrlBuilder";
@@ -38,9 +39,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 			stdio: "pipe",
 		});
 
-		prisma = new PrismaClient({
-			datasources: { db: { url: databaseUrl } },
-		});
+		prisma = createPrismaClient(databaseUrl);
 		await prisma.$connect();
 		await prisma.$executeRawUnsafe("PRAGMA foreign_keys = ON;");
 

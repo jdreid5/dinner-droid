@@ -11,13 +11,6 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
-      # Defer Prisma 7 upgrade to a dedicated change
-      - dependency-name: "prisma"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "@prisma/client"
-        update-types:
-          - "version-update:semver-major"
     groups:
       minor-and-patch:
         patterns:
@@ -42,13 +35,6 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
-      # Defer Prisma 7 upgrade to a dedicated change
-      - dependency-name: "prisma"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "@prisma/client"
-        update-types:
-          - "version-update:semver-major"
     groups:
       minor-and-patch:
         patterns:
@@ -71,13 +57,6 @@ updates:
     ignore:
       # Runtime is Node 22; keep @types/node on the 22.x line
       - dependency-name: "@types/node"
-        update-types:
-          - "version-update:semver-major"
-      # Defer Prisma 7 upgrade to a dedicated change
-      - dependency-name: "prisma"
-        update-types:
-          - "version-update:semver-major"
-      - dependency-name: "@prisma/client"
         update-types:
           - "version-update:semver-major"
     groups:

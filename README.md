@@ -62,6 +62,8 @@ cd backend
 npm run prisma:migrate
 ```
 
+> **Note on relative `DATABASE_URL` paths (Prisma 7):** With Prisma 7, relative SQLite paths in `DATABASE_URL` resolve relative to `backend/prisma.config.ts` (for Prisma CLI commands) and the process working directory (for the runtime SQLite driver adapter), rather than relative to `backend/prisma/schema.prisma`. For example, `DATABASE_URL="file:./dev.db"` resolves to `backend/dev.db` (not `backend/prisma/dev.db`). To store the local dev database at `backend/prisma/dev.db`, set `DATABASE_URL="file:./prisma/dev.db"` (as in `backend/.env.example`) and run backend commands from `backend/`. Absolute paths such as `file:/data/dev.db` in production are unaffected.
+
 ### 4. Start the development environment
 
 From the repository root, start Typesense, the backend API, and the Next.js frontend together:

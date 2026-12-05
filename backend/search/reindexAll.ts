@@ -1,11 +1,11 @@
 import "dotenv/config";
-import { PrismaClient } from "@prisma/client";
+import { createPrismaClient } from "../lib/prisma";
 import { ensureRecipeCollection, RECIPE_COLLECTION } from "./recipeCollection";
 import { toRecipeDocument } from "./recipeDocument";
 import { getTypesenseAdminClient } from "./typesenseClient";
 
 const BATCH_SIZE = 500;
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 async function reindexAll(): Promise<void> {
 	await ensureRecipeCollection();

@@ -26,6 +26,7 @@ backend/.env.example
 # Prisma
 # NOTE: prisma/migrations/ is intentionally tracked — migrations are source code
 # and must be committed so deploys (incl. Git-based builds) can apply them.
+backend/generated/
 **/dev.db
 **/*.db-journal
 **/prisma/seed-output.json

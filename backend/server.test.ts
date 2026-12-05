@@ -1,7 +1,7 @@
 import type { AddressInfo } from "net";
 import type { Server } from "http";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "./generated/prisma/client";
 import {
 	createApp,
 	DEFAULT_RECIPE_LIMIT,

@@ -1,5 +1,6 @@
-import { PrismaClient } from "@prisma/client";
-const prisma = new PrismaClient();
+import "dotenv/config";
+import { createPrismaClient } from "../lib/prisma";
+const prisma = createPrismaClient();
 
 async function main() {
 	const allRecipes = await prisma.recipe.findMany({

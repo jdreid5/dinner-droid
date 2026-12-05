@@ -10,7 +10,7 @@ RUN apt-get update -y \
 
 # ---------- Build ----------
 FROM base AS build
-# Toolchain for native modules (argon2).
+# Toolchain for native modules (argon2, better-sqlite3).
 RUN apt-get update -y \
     && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -19,7 +19,8 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY prisma ./prisma
-# DATABASE_URL is only needed so Prisma can parse the schema during generate.
+COPY prisma.config.ts ./
+# DATABASE_URL is only needed so Prisma can load prisma.config.ts during generate.
 RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate
 
 COPY tsconfig.json server.ts app.ts auth.ts import.ts ./
@@ -35,7 +36,7 @@ ENV PORT=3001
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
-COPY package.json ./
+COPY package.json prisma.config.ts ./
 COPY docker-entrypoint.sh ./
 
 # Bundle the current SQLite database (if present in the build context) as a

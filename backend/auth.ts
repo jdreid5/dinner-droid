@@ -1,7 +1,7 @@
 import { randomBytes, createHash } from "crypto";
 import argon2 from "argon2";
 import { Request, Response, NextFunction } from "express";
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "./generated/prisma/client";
 
 declare global {
 	namespace Express {
