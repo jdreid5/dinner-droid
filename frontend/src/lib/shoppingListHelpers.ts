@@ -60,5 +60,49 @@ export function filterPantryItems(
 }
 
 export function shouldUseShare(): boolean {
-	return typeof navigator !== "undefined" && "share" in navigator;
+	return typeof navigator !== "undefined" && typeof navigator.share === "function";
+}
+
+export type ShareListResult = "shared" | "copied" | "cancelled" | "failed";
+
+function errorName(err: unknown): string {
+	if (typeof err === "object" && err !== null && "name" in err && typeof (err as { name: unknown }).name === "string") {
+		return (err as { name: string }).name;
+	}
+	return "";
+}
+
+/** Copy text with the Clipboard API. Returns false when the write is unavailable or rejected. */
+export async function copyListText(text: string): Promise<boolean> {
+	try {
+		if (typeof navigator === "undefined" || typeof navigator.clipboard?.writeText !== "function") {
+			return false;
+		}
+		await navigator.clipboard.writeText(text);
+		return true;
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * Share via the Web Share API. If sharing is missing or fails for a reason
+ * other than the user dismissing the sheet, copy the same text instead.
+ */
+export async function shareListText(title: string, text: string): Promise<ShareListResult> {
+	if (typeof navigator !== "undefined" && typeof navigator.share === "function") {
+		try {
+			await navigator.share({ title, text });
+			return "shared";
+		} catch (err) {
+			if (errorName(err) === "AbortError") return "cancelled";
+		}
+	}
+
+	const copied = await copyListText(text);
+	return copied ? "copied" : "failed";
+}
+
+export function shoppingItemKey(item: Pick<ShoppingListItem, "name" | "unit">): string {
+	return `${item.name}|${item.unit ?? ""}`;
 }

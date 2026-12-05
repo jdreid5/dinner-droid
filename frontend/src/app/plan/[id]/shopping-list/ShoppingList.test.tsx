@@ -5,6 +5,7 @@ import ShoppingList from "./ShoppingList";
 import { AuthProvider } from "@/app/context/AuthContext";
 import * as api from "@/lib/api";
 import { RETAILER_STORAGE_KEY } from "@/lib/retailer";
+import { resetGuidedProgressCache } from "@/lib/guidedShopping";
 import type { ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 
 vi.mock("@/lib/api", async (importOriginal) => {
@@ -30,6 +31,7 @@ const mockItems: ShoppingListItem[] = [
 describe("ShoppingList", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		resetGuidedProgressCache();
 		window.localStorage.clear();
 		vi.mocked(api.getShoppingList).mockResolvedValue({ items: mockItems });
 		

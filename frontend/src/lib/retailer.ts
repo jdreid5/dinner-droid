@@ -65,6 +65,13 @@ export function isValidRetailerSlug(slug: string): slug is RetailerSlug {
 }
 
 /**
+ * Pinned product links must be https. Anything else falls back to search.
+ */
+export function isSafeHttpsUrl(url: string | null | undefined): url is string {
+	return typeof url === "string" && url.startsWith("https://");
+}
+
+/**
  * Build a search URL for a specific retailer
  */
 export function buildRetailerSearchUrl(
