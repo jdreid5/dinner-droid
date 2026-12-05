@@ -4,15 +4,17 @@
   "description": "",
   "main": "index.js",
   "scripts": {
+    "postinstall": "node -e \"const fs=require('fs'),cp=require('child_process');if(fs.existsSync('prisma/schema.prisma')&&fs.existsSync('prisma.config.ts')){cp.execSync('npx prisma generate',{stdio:'inherit',env:{...process.env,DATABASE_URL:process.env.DATABASE_URL||'file:./prisma/dev.db'}})}\"",
+    "prisma:generate": "node -e \"require('child_process').execSync('npx prisma generate',{stdio:'inherit',env:{...process.env,DATABASE_URL:process.env.DATABASE_URL||'file:./prisma/dev.db'}})\"",
     "prisma:migrate": "prisma migrate dev",
     "prisma:studio": "prisma studio",
     "seed": "ts-node prisma/seed.ts",
     "plan": "ts-node prisma/makePlan.ts",
-    "build": "prisma generate && tsc",
+    "build": "npm run prisma:generate && tsc",
     "start": "node dist/server.js",
     "dev": "ts-node server.ts",
     "search:reindex": "ts-node search/reindexAll.ts",
-    "pretest": "node -e \"const fs=require('fs'),cp=require('child_process');const p='node_modules/.prisma/client/default.js';if(!fs.existsSync(p)||fs.readFileSync(p,'utf8').includes('did not initialize yet')){cp.execSync('npx prisma generate',{stdio:'inherit',env:{...process.env,DATABASE_URL:process.env.DATABASE_URL||'file:./prisma/dev.db'}})}\"",
+    "pretest": "node -e \"const fs=require('fs'),cp=require('child_process');if(!fs.existsSync('generated/prisma/client.ts')){cp.execSync('npx prisma generate',{stdio:'inherit',env:{...process.env,DATABASE_URL:process.env.DATABASE_URL||'file:./prisma/dev.db'}})}\"",
     "test": "vitest run",
     "test:watch": "vitest",
     "test:ui": "vitest --ui"
@@ -21,7 +23,8 @@
   "author": "",
   "license": "ISC",
   "dependencies": {
-    "@prisma/client": "^6.19.0",
+    "@prisma/adapter-better-sqlite3": "^7.10.1",
+    "@prisma/client": "^7.10.1",
     "argon2": "^0.45.2",
     "cookie-parser": "^1.4.7",
     "cors": "^2.8.6",
@@ -41,10 +44,13 @@
     "@types/supertest": "^7.2.1",
     "@vitest/coverage-v8": "^5.1.2",
     "@vitest/ui": "^5.1.2",
-    "prisma": "^6.19.0",
+    "prisma": "^7.10.1",
     "supertest": "^7.3.2",
     "ts-node": "^10.9.2",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
+  },
+  "overrides": {
+    "effect": "^3.22.6"
   }
 }

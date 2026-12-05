@@ -1,8 +1,9 @@
-import { PrismaClient } from "@prisma/client";
+import "dotenv/config";
 import * as fs from "fs";
+import { createPrismaClient } from "../lib/prisma";
 import { seedRetailers } from "../lib/seedRetailers";
 
-const prisma = new PrismaClient();
+const prisma = createPrismaClient();
 
 type InputRecipe = {
 	title: string;

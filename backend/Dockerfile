@@ -10,7 +10,7 @@ RUN apt-get update -y \
 
 # ---------- Build ----------
 FROM base AS build
-# Toolchain for native modules (argon2).
+# Toolchain for native modules (argon2, better-sqlite3).
 RUN apt-get update -y \
     && apt-get install -y --no-install-recommends python3 make g++ \
     && rm -rf /var/lib/apt/lists/*
@@ -19,13 +19,21 @@ COPY package.json package-lock.json ./
 RUN npm ci
 
 COPY prisma ./prisma
-# DATABASE_URL is only needed so Prisma can parse the schema during generate.
-RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate
+# tsconfig.json must be present before `prisma generate`: without it the
+# prisma-client generator emits relative imports with `.ts` extensions, and
+# `tsc` preserves those in require() calls which Node cannot resolve at runtime.
+COPY prisma.config.ts tsconfig.json ./
+# DATABASE_URL is only needed so Prisma can load prisma.config.ts during generate.
+RUN DATABASE_URL="file:./prisma/dev.db" npx prisma generate \
+    && ! grep -R --include='*.ts' -n "from \".*\\.ts\"" generated/prisma >/dev/null \
+    && echo "Prisma client imports have no .ts extensions"
 
-COPY tsconfig.json server.ts app.ts auth.ts import.ts ./
+COPY server.ts app.ts auth.ts import.ts ./
 COPY search ./search
 COPY lib ./lib
-RUN npx tsc
+RUN npx tsc \
+    && test -f dist/generated/prisma/internal/class.js \
+    && node -e "require('./dist/generated/prisma/client'); console.log('compiled prisma client loads')"
 
 # ---------- Runtime ----------
 FROM base AS runtime
@@ -35,7 +43,7 @@ ENV PORT=3001
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
-COPY package.json ./
+COPY package.json prisma.config.ts ./
 COPY docker-entrypoint.sh ./
 
 # Bundle the current SQLite database (if present in the build context) as a

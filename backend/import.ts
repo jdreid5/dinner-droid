@@ -1,6 +1,6 @@
 import { createHash, timingSafeEqual } from "crypto";
 import express, { NextFunction, Request, Response, Router } from "express";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "./generated/prisma/client";
 
 export const IMPORT_BODY_LIMIT = "100kb";
 

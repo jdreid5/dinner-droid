@@ -5,7 +5,8 @@ import cors from "cors";
 import cookieParser from "cookie-parser";
 import helmet from "helmet";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
-import { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "./generated/prisma/client";
+import { createPrismaClient } from "./lib/prisma";
 import {
 	hashPassword,
 	verifyPassword,
@@ -429,7 +430,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 	const trustProxy =
 		options.trustProxy !== undefined ? options.trustProxy : resolveTrustProxy(env);
 
-	const prisma = options.prisma ?? new PrismaClient();
+	const prisma = options.prisma ?? createPrismaClient();
 	const search = options.searchRecipesFn ?? searchRecipes;
 	const app = express();
 	const authenticate = createAuthMiddleware(prisma);

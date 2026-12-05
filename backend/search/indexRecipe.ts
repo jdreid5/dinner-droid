@@ -1,4 +1,4 @@
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "../generated/prisma/client";
 import { ensureRecipeCollection, RECIPE_COLLECTION } from "./recipeCollection";
 import { toRecipeDocument } from "./recipeDocument";
 import { getTypesenseAdminClient } from "./typesenseClient";

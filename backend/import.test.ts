@@ -1,7 +1,7 @@
 import express from "express";
 import type { AddressInfo } from "net";
 import type { Server } from "http";
-import type { PrismaClient } from "@prisma/client";
+import type { PrismaClient } from "./generated/prisma/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
 	createImportRouter,
