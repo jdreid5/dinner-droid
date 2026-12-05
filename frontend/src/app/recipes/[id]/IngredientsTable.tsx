@@ -1,20 +1,11 @@
 "use client";
 import { Ingredient } from "@/app/types/recipe";
 import { usePortions } from "./PortionContext";
+import { scaleQuantity } from "./portionScale";
 import { Badge, Card, SectionHeading } from "@/app/components/ui";
 
-const BASE_PORTIONS = 2;
-
-function scaleQuantity(qty: number | null, isPantry: boolean, portions: number): number | null {
-	const effectiveQty = qty ?? (!isPantry ? 1 : null);
-	if (effectiveQty === null) return null;
-
-	const scaled = effectiveQty * (portions / BASE_PORTIONS);
-	return Number.isInteger(scaled) ? scaled : Number(scaled.toFixed(2));
-}
-
 export function IngredientsTable({ ingredients }: { ingredients: Ingredient[] }) {
-	const { portions } = usePortions();
+	const { portions, baseServings } = usePortions();
 	const isPantry: Ingredient[] = [];
 	const nonPantry: Ingredient[] = [];
 	for (const ingredient of ingredients) {
@@ -33,7 +24,12 @@ export function IngredientsTable({ ingredients }: { ingredients: Ingredient[] })
 			</SectionHeading>
 			<ul className="flex flex-col divide-y divide-border">
 				{nonPantry.map((ingredient) => {
-					const qty = scaleQuantity(ingredient.qty, ingredient.isPantry, portions);
+					const qty = scaleQuantity(
+						ingredient.qty,
+						ingredient.isPantry,
+						portions,
+						baseServings,
+					);
 					return (
 						<li
 							key={ingredient.name}
