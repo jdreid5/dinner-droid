@@ -2,18 +2,29 @@ import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ShoppingList from "./ShoppingList";
+import { AuthProvider } from "@/app/context/AuthContext";
 import * as api from "@/lib/api";
 import { RETAILER_STORAGE_KEY } from "@/lib/retailer";
-import type { ShoppingListItem } from "@/app/types/recipe";
+import type { ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 
-vi.mock("@/lib/api");
+vi.mock("@/lib/api", async (importOriginal) => {
+	const actual = await importOriginal<typeof import("@/lib/api")>();
+	return {
+		...actual,
+		getShoppingList: vi.fn(),
+		getProductChoices: vi.fn(),
+		upsertProductChoice: vi.fn(),
+		clearProductChoice: vi.fn(),
+		getMe: vi.fn(),
+	};
+});
 
 const mockItems: ShoppingListItem[] = [
-	{ name: "chicken breast", qty: 500, unit: "g", isPantry: false },
-	{ name: "onions", qty: 2, unit: null, isPantry: false },
-	{ name: "tomatoes", qty: 400, unit: "g", isPantry: false },
-	{ name: "salt", qty: null, unit: null, isPantry: true },
-	{ name: "pepper", qty: null, unit: null, isPantry: true },
+	{ ingredientId: 101, name: "chicken breast", qty: 500, unit: "g", isPantry: false },
+	{ ingredientId: 102, name: "onions", qty: 2, unit: null, isPantry: false },
+	{ ingredientId: 103, name: "tomatoes", qty: 400, unit: "g", isPantry: false },
+	{ ingredientId: 104, name: "salt", qty: null, unit: null, isPantry: true },
+	{ ingredientId: 105, name: "pepper", qty: null, unit: null, isPantry: true },
 ];
 
 describe("ShoppingList", () => {
@@ -680,6 +691,336 @@ describe("ShoppingList", () => {
 
 			const exportButton = screen.getByRole("button", { name: /Export CSV/i });
 			expect(exportButton).toBeDisabled();
+		});
+	});
+
+	describe("Product Pinning (Shop Mode)", () => {
+		const tescoChickenChoice: ProductChoice = {
+			ingredientId: 101,
+			retailerSlug: "tesco",
+			label: "Tesco Finest Chicken 650g",
+			product: {
+				id: 1,
+				productId: "299608538",
+				name: "Tesco product 299608538",
+				productUrl: "https://www.tesco.com/groceries/en-GB/products/299608538",
+			},
+			updatedAt: "2026-12-05T10:00:00.000Z",
+		};
+
+		function renderWithAuth(signedIn: boolean) {
+			if (signedIn) {
+				vi.mocked(api.getMe).mockResolvedValue({
+					user: { id: 1, email: "cook@example.com", name: "Cook" },
+				});
+			} else {
+				vi.mocked(api.getMe).mockRejectedValue(new Error("Not authenticated"));
+			}
+			return render(
+				<AuthProvider>
+					<ShoppingList planId={1} />
+				</AuthProvider>,
+			);
+		}
+
+		it("links to the pinned product URL when present and falls back to the search URL otherwise", async () => {
+			vi.mocked(api.getProductChoices).mockResolvedValue({
+				choices: [tescoChickenChoice],
+			});
+
+			const user = userEvent.setup();
+			renderWithAuth(true);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalledWith("tesco");
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			// Chicken breast uses pinned product URL and shows Pinned badge + Change/Clear actions
+			const pinnedLink = screen.getByRole("link", {
+				name: /Open pinned Tesco product for chicken breast/i,
+			});
+			expect(pinnedLink).toHaveAttribute(
+				"href",
+				"https://www.tesco.com/groceries/en-GB/products/299608538",
+			);
+			expect(pinnedLink).toHaveAttribute("target", "_blank");
+			expect(pinnedLink).toHaveTextContent("Tesco Finest Chicken 650g");
+			expect(screen.getByText("Pinned")).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Change pinned Tesco product for chicken breast" }),
+			).toBeInTheDocument();
+			expect(
+				screen.getByRole("button", { name: "Clear pinned Tesco product for chicken breast" }),
+			).toBeInTheDocument();
+
+			// Onions (unpinned) falls back to the Tesco search URL and shows Pin product button
+			const onionSearchLink = screen.getByRole("link", {
+				name: "Search Tesco for onions",
+			});
+			expect(onionSearchLink).toHaveAttribute(
+				"href",
+				"https://www.tesco.com/shop/en-GB/search?query=onions",
+			);
+			expect(
+				screen.getByRole("button", { name: "Pin Tesco product for onions" }),
+			).toBeInTheDocument();
+		});
+
+		it("switches between retailer-specific pins and fallback search URLs when changing supermarket", async () => {
+			vi.mocked(api.getProductChoices).mockImplementation(async (retailer) => {
+				if (retailer === "tesco") {
+					return { choices: [tescoChickenChoice] };
+				}
+				return { choices: [] };
+			});
+
+			const user = userEvent.setup();
+			renderWithAuth(true);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalledWith("tesco");
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+			expect(
+				screen.getByRole("link", { name: /Open pinned Tesco product for chicken breast/i }),
+			).toBeInTheDocument();
+
+			await user.selectOptions(
+				screen.getByRole("combobox", { name: /Supermarket/i }),
+				"sainsburys",
+			);
+
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalledWith("sainsburys");
+			});
+
+			// Now falls back to Sainsbury's search URL for chicken breast
+			const fallbackLink = screen.getByRole("link", {
+				name: "Search Sainsbury's for chicken breast",
+			});
+			expect(fallbackLink).toHaveAttribute(
+				"href",
+				"https://www.sainsburys.co.uk/gol-ui/SearchResults/chicken%20breast",
+			);
+		});
+
+		it("allows pinning a product URL with optional label, changing it, and clearing it", async () => {
+			vi.mocked(api.getProductChoices).mockResolvedValue({ choices: [] });
+			vi.mocked(api.upsertProductChoice)
+				.mockResolvedValueOnce({ choice: tescoChickenChoice })
+				.mockResolvedValueOnce({
+					choice: {
+						...tescoChickenChoice,
+						label: "Organic Chicken",
+						product: {
+							id: 2,
+							productId: "323315727",
+							name: "Tesco product 323315727",
+							productUrl: "https://www.tesco.com/shop/en-GB/products/323315727",
+						},
+					},
+				});
+			vi.mocked(api.clearProductChoice).mockResolvedValue({
+				ok: true,
+				ingredientId: 101,
+				retailerSlug: "tesco",
+			});
+
+			const user = userEvent.setup();
+			renderWithAuth(true);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalledWith("tesco");
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			// Open pin editor and verify URL input gets focus
+			const pinBtn = screen.getByRole("button", {
+				name: "Pin Tesco product for chicken breast",
+			});
+			await user.click(pinBtn);
+
+			const urlInput = screen.getByLabelText("Tesco product URL");
+			const labelInput = screen.getByLabelText("Label (optional)");
+			expect(urlInput).toHaveFocus();
+
+			await user.type(urlInput, "https://www.tesco.com/groceries/en-GB/products/299608538");
+			await user.type(labelInput, "Tesco Finest Chicken 650g");
+			await user.click(screen.getByRole("button", { name: "Save pin" }));
+
+			await waitFor(() => {
+				expect(api.upsertProductChoice).toHaveBeenCalledWith({
+					ingredientId: 101,
+					retailerSlug: "tesco",
+					productUrl: "https://www.tesco.com/groceries/en-GB/products/299608538",
+					label: "Tesco Finest Chicken 650g",
+				});
+			});
+
+			expect(
+				screen.getByRole("link", { name: /Open pinned Tesco product for chicken breast/i }),
+			).toHaveAttribute("href", "https://www.tesco.com/groceries/en-GB/products/299608538");
+
+			// Change the pinned product
+			await user.click(
+				screen.getByRole("button", { name: "Change pinned Tesco product for chicken breast" }),
+			);
+			const editUrlInput = screen.getByLabelText("Tesco product URL");
+			expect(editUrlInput).toHaveValue(
+				"https://www.tesco.com/groceries/en-GB/products/299608538",
+			);
+			await user.clear(editUrlInput);
+			await user.type(editUrlInput, "https://www.tesco.com/shop/en-GB/products/323315727");
+			const editLabelInput = screen.getByLabelText("Label (optional)");
+			await user.clear(editLabelInput);
+			await user.type(editLabelInput, "Organic Chicken");
+			await user.click(screen.getByRole("button", { name: "Save pin" }));
+
+			await waitFor(() => {
+				expect(
+					screen.getByRole("link", { name: /Open pinned Tesco product for chicken breast/i }),
+				).toHaveAttribute("href", "https://www.tesco.com/shop/en-GB/products/323315727");
+			});
+
+			// Clear the pin and verify fallback to search URL
+			await user.click(
+				screen.getByRole("button", { name: "Clear pinned Tesco product for chicken breast" }),
+			);
+
+			await waitFor(() => {
+				expect(api.clearProductChoice).toHaveBeenCalledWith(101, "tesco");
+			});
+			expect(
+				screen.getByRole("link", { name: "Search Tesco for chicken breast" }),
+			).toHaveAttribute(
+				"href",
+				"https://www.tesco.com/shop/en-GB/search?query=chicken%20breast",
+			);
+		});
+
+		it("shows accessible validation errors and closes editor on Escape restoring focus", async () => {
+			vi.mocked(api.getProductChoices).mockResolvedValue({ choices: [] });
+			vi.mocked(api.upsertProductChoice).mockRejectedValue(
+				new api.ApiError("URL host does not belong to Tesco", 400, "Bad Request", "{}"),
+			);
+
+			const user = userEvent.setup();
+			renderWithAuth(true);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalledWith("tesco");
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			const pinBtn = screen.getByRole("button", {
+				name: "Pin Tesco product for chicken breast",
+			});
+			await user.click(pinBtn);
+
+			const urlInput = screen.getByLabelText("Tesco product URL");
+			await user.type(urlInput, "https://www.ocado.com/products/chicken/57453011");
+			await user.click(screen.getByRole("button", { name: "Save pin" }));
+
+			await waitFor(() => {
+				expect(screen.getByRole("alert")).toHaveTextContent(
+					"URL host does not belong to Tesco",
+				);
+			});
+			expect(urlInput).toHaveAttribute("aria-invalid", "true");
+
+			// Pressing Escape closes the form and returns focus to the trigger button
+			await user.keyboard("{Escape}");
+			expect(screen.queryByLabelText("Tesco product URL")).not.toBeInTheDocument();
+			await waitFor(() => {
+				expect(pinBtn).toHaveFocus();
+			});
+		});
+
+		it("shows current search behaviour with no pin buttons and a login prompt when logged out", async () => {
+			const user = userEvent.setup();
+			renderWithAuth(false);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			expect(api.getProductChoices).not.toHaveBeenCalled();
+			expect(screen.queryByRole("button", { name: /Pin Tesco product/i })).not.toBeInTheDocument();
+			expect(screen.getAllByRole("link", { name: /Search/i })).toHaveLength(5);
+			expect(screen.getByRole("link", { name: "Log in" })).toHaveAttribute("href", "/login");
+		});
+
+		it("hides pin UI gracefully if product-choices API responds with 401", async () => {
+			vi.mocked(api.getProductChoices).mockRejectedValue(
+				new api.ApiError("Please log in to continue.", 401, "Unauthorized", "{}"),
+			);
+
+			const user = userEvent.setup();
+			renderWithAuth(true);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalled();
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			expect(screen.queryByRole("button", { name: /Pin Tesco product/i })).not.toBeInTheDocument();
+			expect(screen.getAllByRole("link", { name: /Search/i })).toHaveLength(5);
+		});
+
+		it("falls back to search URL if a choice ever had a non-https URL", async () => {
+			vi.mocked(api.getProductChoices).mockResolvedValue({
+				choices: [
+					{
+						...tescoChickenChoice,
+						product: {
+							...tescoChickenChoice.product,
+							productUrl: "javascript:alert(1)",
+						},
+					},
+				],
+			});
+
+			const user = userEvent.setup();
+			renderWithAuth(true);
+
+			await waitFor(() => {
+				expect(screen.getByText(/chicken breast/i)).toBeInTheDocument();
+			});
+			await waitFor(() => {
+				expect(api.getProductChoices).toHaveBeenCalled();
+			});
+
+			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+
+			expect(
+				screen.getByRole("link", { name: "Search Tesco for chicken breast" }),
+			).toHaveAttribute(
+				"href",
+				"https://www.tesco.com/shop/en-GB/search?query=chicken%20breast",
+			);
 		});
 	});
 });

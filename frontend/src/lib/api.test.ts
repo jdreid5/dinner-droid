@@ -1,5 +1,13 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, getUserFacingErrorMessage, signup } from "./api";
+import {
+	ApiError,
+	clearProductChoice,
+	getProductChoices,
+	getShoppingList,
+	getUserFacingErrorMessage,
+	signup,
+	upsertProductChoice,
+} from "./api";
 
 describe("ApiError", () => {
 	it("creates an error with status and body information", () => {
@@ -103,5 +111,137 @@ describe("signup", () => {
 		await expect(signup("cook@example.com", "password123")).rejects.toThrow(
 			"Too many signup attempts. Please try again later.",
 		);
+	});
+});
+
+describe("product choice and shopping list API helpers", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("fetches shopping list items including ingredientId", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					items: [
+						{ ingredientId: 10, name: "chicken breast", qty: 500, unit: "g", isPantry: false },
+					],
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		const res = await getShoppingList(42, 4);
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/plans/42/shopping-list?portions=4",
+			expect.objectContaining({ cache: "no-store", credentials: "same-origin" }),
+		);
+		expect(res.items[0]?.ingredientId).toBe(10);
+	});
+
+	it("gets product choices with optional retailer and ingredientIds filters", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(() =>
+			Promise.resolve(
+				new Response(JSON.stringify({ choices: [] }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			),
+		);
+
+		await getProductChoices("tesco", [10, 20]);
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/product-choices?retailer=tesco&ingredientIds=10%2C20",
+			expect.objectContaining({ cache: "no-store", credentials: "same-origin" }),
+		);
+
+		await getProductChoices();
+		expect(fetchSpy).toHaveBeenLastCalledWith(
+			"/api/product-choices",
+			expect.objectContaining({ cache: "no-store", credentials: "same-origin" }),
+		);
+	});
+
+	it("upserts a product choice and surfaces 400 validation errors", async () => {
+		const mockChoice = {
+			ingredientId: 10,
+			retailerSlug: "tesco",
+			label: "Free range",
+			product: {
+				id: 1,
+				productId: "299608538",
+				name: "Tesco product 299608538",
+				productUrl: "https://www.tesco.com/groceries/en-GB/products/299608538",
+			},
+			updatedAt: "2026-12-05T10:00:00.000Z",
+		};
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ choice: mockChoice }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				}),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ error: "URL host does not belong to Tesco" }), {
+					status: 400,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+
+		const saved = await upsertProductChoice({
+			ingredientId: 10,
+			retailerSlug: "tesco",
+			productUrl: "https://www.tesco.com/groceries/en-GB/products/299608538",
+			label: "Free range",
+		});
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/product-choices",
+			expect.objectContaining({
+				method: "PUT",
+				credentials: "same-origin",
+			}),
+		);
+		expect(saved.choice).toEqual(mockChoice);
+
+		await expect(
+			upsertProductChoice({
+				ingredientId: 10,
+				retailerSlug: "tesco",
+				productUrl: "https://evil.example/products/1",
+			}),
+		).rejects.toMatchObject({
+			status: 400,
+			message: "URL host does not belong to Tesco",
+		});
+	});
+
+	it("clears a product choice and surfaces API errors", async () => {
+		const fetchSpy = vi
+			.spyOn(globalThis, "fetch")
+			.mockResolvedValueOnce(
+				new Response(
+					JSON.stringify({ ok: true, ingredientId: 10, retailerSlug: "tesco" }),
+					{ status: 200, headers: { "Content-Type": "application/json" } },
+				),
+			)
+			.mockResolvedValueOnce(
+				new Response(JSON.stringify({ error: "Authentication required" }), {
+					status: 401,
+					headers: { "Content-Type": "application/json" },
+				}),
+			);
+
+		const res = await clearProductChoice(10, "tesco");
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/product-choices/10/tesco",
+			expect.objectContaining({ method: "DELETE", credentials: "same-origin" }),
+		);
+		expect(res).toEqual({ ok: true, ingredientId: 10, retailerSlug: "tesco" });
+
+		await expect(clearProductChoice(10, "tesco")).rejects.toMatchObject({
+			status: 401,
+		});
 	});
 });

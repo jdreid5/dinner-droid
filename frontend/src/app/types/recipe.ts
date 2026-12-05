@@ -56,10 +56,26 @@ export type Plan = {
 };
 
 export type ShoppingListItem = {
+	ingredientId?: number;
 	name: string;
 	qty: number | null;
 	unit: string | null;
 	isPantry: boolean;
+};
+
+export type PinnedProduct = {
+	id: number;
+	productId: string;
+	name: string;
+	productUrl: string;
+};
+
+export type ProductChoice = {
+	ingredientId: number;
+	retailerSlug: string;
+	label: string | null;
+	product: PinnedProduct;
+	updatedAt: string;
 };
 
 export type User = {
