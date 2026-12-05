@@ -64,7 +64,7 @@ export function normalizeIngredientName(name: string): string {
 	const words = normalized.split(/\s+/);
 	
 	// Remove prep words only from the beginning
-	while (words.length > 0 && PREP_WORDS.has(words[0])) {
+	while (words[0] !== undefined && PREP_WORDS.has(words[0])) {
 		words.shift();
 	}
 
