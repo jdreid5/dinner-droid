@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useSyncExternalStore } from "react";
+import { useState, useEffect, useRef, useSyncExternalStore, useCallback, useMemo } from "react";
 import Link from "next/link";
 import type { ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 import {
@@ -17,6 +17,7 @@ import {
 	buildRetailerSearchUrl,
 	DEFAULT_RETAILER,
 	getAllRetailers,
+	isSafeHttpsUrl,
 	isValidRetailerSlug,
 	normalizeIngredientForSearch,
 	RETAILER_STORAGE_KEY,
@@ -26,8 +27,28 @@ import {
 import {
 	buildPlainTextList,
 	calculateProgress,
+	copyListText,
+	filterPantryItems,
+	shareListText,
+	shoppingItemKey,
 	shouldUseShare,
 } from "@/lib/shoppingListHelpers";
+import {
+	applyChecklistToggle,
+	getEmptyProgressSnapshot,
+	emptyGuidedProgress,
+	goToPreviousItem,
+	markItemDone,
+	markItemSkipped,
+	parseGuidedProgress,
+	readGuidedProgressRaw,
+	reviewSkippedItems,
+	subscribeGuidedProgress,
+	toKeyedShoppingItems,
+	updateGuidedProgress,
+	type GuidedProgress,
+} from "@/lib/guidedShopping";
+import GuidedShopping from "./GuidedShopping";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
 const MIN_PORTIONS = 1;
@@ -80,12 +101,7 @@ function getRetailerServerSnapshot(): RetailerSlug {
 	return DEFAULT_RETAILER;
 }
 
-const itemKey = (item: ShoppingListItem) =>
-	`${item.name}|${item.unit ?? ""}`;
-
-function isSafeHttpsUrl(url: string | null | undefined): url is string {
-	return typeof url === "string" && url.startsWith("https://");
-}
+const itemKey = shoppingItemKey;
 
 function escapeCsvValue(value: string | number | null | undefined) {
 	const stringValue = value == null ? "" : String(value);
@@ -125,18 +141,59 @@ function buildShoppingListCsv(
 }
 
 type ViewMode = "default" | "shop";
+type ShopLayout = "checklist" | "guided";
 
+const NARROW_QUERY = "(max-width: 639px)";
 const ALL_RETAILERS = getAllRetailers();
+
+function subscribeNarrow(onStoreChange: () => void) {
+	if (typeof window === "undefined" || typeof window.matchMedia !== "function") {
+		return () => {};
+	}
+	let media: MediaQueryList;
+	try {
+		media = window.matchMedia(NARROW_QUERY);
+	} catch {
+		return () => {};
+	}
+	if (typeof media.addEventListener !== "function") return () => {};
+	media.addEventListener("change", onStoreChange);
+	return () => media.removeEventListener("change", onStoreChange);
+}
+
+function narrowSnapshot() {
+	try {
+		if (typeof window === "undefined" || typeof window.matchMedia !== "function") return false;
+		return window.matchMedia(NARROW_QUERY).matches;
+	} catch {
+		return false;
+	}
+}
+
+function narrowServerSnapshot() {
+	return false;
+}
 
 export default function ShoppingList({ planId }: { planId: number }) {
 	const auth = useOptionalAuth();
 	const [portions, setPortions] = useState(2);
 	const [items, setItems] = useState<ShoppingListItem[]>([]);
-	const [checked, setChecked] = useState<Set<string>>(new Set());
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
 	const [viewMode, setViewMode] = useState<ViewMode>("default");
 	const [hidePantry, setHidePantry] = useState(false);
+	const [shopLayoutChoice, setShopLayoutChoice] = useState<ShopLayout | null>(null);
+	const [listNotice, setListNotice] = useState<string | null>(null);
+	const narrow = useSyncExternalStore(subscribeNarrow, narrowSnapshot, narrowServerSnapshot);
+	const shopLayout: ShopLayout = shopLayoutChoice ?? (narrow ? "guided" : "checklist");
+	const readProgress = useCallback(() => readGuidedProgressRaw(planId), [planId]);
+	const progressRaw = useSyncExternalStore(
+		subscribeGuidedProgress,
+		readProgress,
+		getEmptyProgressSnapshot,
+	);
+	const progress = useMemo(() => parseGuidedProgress(progressRaw), [progressRaw]);
+	const checked = useMemo(() => new Set(progress.done), [progress.done]);
 
 	// Product pin state (keyed by retailer slug -> ingredientId -> ProductChoice)
 	const [choicesByRetailer, setChoicesByRetailer] = useState<
@@ -242,22 +299,42 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		}
 	}, [editingKey]);
 
-	const toggleItem = (key: string) => {
-		setChecked((prev) => {
-			const next = new Set(prev);
-			if (next.has(key)) {
-				next.delete(key);
-			} else {
-				next.add(key);
-			}
-			return next;
-		});
-	};
-
 	const shoppingItems = items.filter((i) => !i.isPantry);
 	const pantryItems = items.filter((i) => i.isPantry);
+	const keyedVisible = useMemo(
+		() => toKeyedShoppingItems(items, hidePantry),
+		[items, hidePantry],
+	);
 	const canExportCsv = !loading && !error && items.length > 0;
 	const canShare = shouldUseShare();
+
+	const toggleItem = (key: string) => {
+		updateGuidedProgress(planId, (prev) =>
+			applyChecklistToggle(keyedVisible, prev, key, !prev.done.includes(key)),
+		);
+	};
+
+	const guidedListText = () => {
+		const parts = filterPantryItems(items, hidePantry);
+		return buildPlainTextList(parts.shoppingItems, parts.pantryItems, portions);
+	};
+
+	const handleGuidedCopy = async () => {
+		const copied = await copyListText(guidedListText());
+		setListNotice(copied ? "List copied" : "Could not copy the list");
+	};
+
+	const handleGuidedShare = async () => {
+		const result = await shareListText(`Shopping List - Plan ${planId}`, guidedListText());
+		if (result === "shared") setListNotice("List shared");
+		else if (result === "copied") setListNotice("Couldn't share, so the list was copied instead");
+		else if (result === "failed") setListNotice("Could not copy the list");
+		else setListNotice(null);
+	};
+
+	const updateProgress = (updater: (prev: GuidedProgress) => GuidedProgress) => {
+		updateGuidedProgress(planId, updater);
+	};
 
 	const updatePortions = (nextPortions: number) => {
 		if (!Number.isInteger(nextPortions)) return;
@@ -298,11 +375,8 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		const allShoppingItems = items.filter((i) => !i.isPantry);
 		const allPantryItems = items.filter((i) => i.isPantry);
 		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
-		try {
-			await navigator.clipboard.writeText(text);
-		} catch (err) {
-			console.error("Failed to copy:", err);
-		}
+		const copied = await copyListText(text);
+		if (!copied) console.error("Failed to copy");
 	};
 
 	const handleShare = async () => {
@@ -736,6 +810,38 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					>
 						{viewMode === "shop" ? "Exit Shop Mode" : `Shop at ${currentRetailer.name}`}
 					</Button>
+					{viewMode === "shop" && (
+						<div role="group" aria-label="Shop view" className="inline-flex overflow-hidden rounded-md border border-border">
+							<button
+								type="button"
+								aria-pressed={shopLayout === "checklist"}
+								onClick={() => {
+									setEditingKey(null);
+									setPinError(null);
+									setShopLayoutChoice("checklist");
+								}}
+								className={`min-h-11 px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+									shopLayout === "checklist" ? "bg-accent text-white" : "bg-surface text-ink hover:bg-background"
+								}`}
+							>
+								Checklist
+							</button>
+							<button
+								type="button"
+								aria-pressed={shopLayout === "guided"}
+								onClick={() => {
+									setEditingKey(null);
+									setPinError(null);
+									setShopLayoutChoice("guided");
+								}}
+								className={`min-h-11 px-3 text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent ${
+									shopLayout === "guided" ? "bg-accent text-white" : "bg-surface text-ink hover:bg-background"
+								}`}
+							>
+								Guided
+							</button>
+						</div>
+					)}
 					<div className="flex items-center gap-2">
 						<label htmlFor="supermarket-select" className="text-sm font-medium text-ink">
 							Supermarket
@@ -808,10 +914,32 @@ export default function ShoppingList({ planId }: { planId: number }) {
 			)}
 
 			{!loading && !error && items.length > 0 && (
-				<>
-					{renderSection("", shoppingItems)}
-					{!hidePantry && renderSection("Pantry Ingredients", pantryItems)}
-				</>
+				viewMode === "shop" && shopLayout === "guided" ? (
+					<GuidedShopping
+						items={keyedVisible}
+						retailerName={currentRetailer.name}
+						retailerSlug={selectedRetailer}
+						choices={activeChoices}
+						progress={progress}
+						notice={listNotice}
+						onDone={(key) => updateProgress((prev) => markItemDone(keyedVisible, prev, key))}
+						onSkip={(key) => updateProgress((prev) => markItemSkipped(keyedVisible, prev, key))}
+						onBack={() => updateProgress((prev) => goToPreviousItem(keyedVisible, prev))}
+						onReset={() => updateProgress(() => emptyGuidedProgress())}
+						onReviewSkipped={() => updateProgress((prev) => reviewSkippedItems(keyedVisible, prev))}
+						onCopy={() => {
+							void handleGuidedCopy();
+						}}
+						onShare={() => {
+							void handleGuidedShare();
+						}}
+					/>
+				) : (
+					<>
+						{renderSection("", shoppingItems)}
+						{!hidePantry && renderSection("Pantry Ingredients", pantryItems)}
+					</>
+				)
 			)}
 		</div>
 	);

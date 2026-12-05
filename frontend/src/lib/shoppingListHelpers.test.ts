@@ -3,7 +3,10 @@ import type { ShoppingListItem } from "@/app/types/recipe";
 import {
 	buildPlainTextList,
 	calculateProgress,
+	copyListText,
 	filterPantryItems,
+	shareListText,
+	shoppingItemKey,
 	shouldUseShare,
 } from "./shoppingListHelpers";
 
@@ -211,5 +214,134 @@ describe("shouldUseShare", () => {
 		});
 
 		expect(shouldUseShare()).toBe(false);
+	});
+
+	it("returns false when share is not a function", () => {
+		Object.defineProperty(global, "navigator", {
+			value: { share: undefined },
+			writable: true,
+			configurable: true,
+		});
+
+		expect(shouldUseShare()).toBe(false);
+	});
+});
+
+describe("shoppingItemKey", () => {
+	it("includes the unit so the same name in two units stays distinct", () => {
+		expect(shoppingItemKey({ name: "chicken breast", unit: "g" })).toBe("chicken breast|g");
+		expect(shoppingItemKey({ name: "onions", unit: null })).toBe("onions|");
+	});
+});
+
+describe("copyListText and shareListText", () => {
+	const originalNavigator = global.navigator;
+
+	afterEach(() => {
+		Object.defineProperty(global, "navigator", {
+			value: originalNavigator,
+			writable: true,
+			configurable: true,
+		});
+	});
+
+	it("copies text with the clipboard API", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(global, "navigator", {
+			value: { clipboard: { writeText } },
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(copyListText("eggs")).resolves.toBe(true);
+		expect(writeText).toHaveBeenCalledWith("eggs");
+	});
+
+	it("returns false when the clipboard write fails", async () => {
+		Object.defineProperty(global, "navigator", {
+			value: { clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) } },
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(copyListText("eggs")).resolves.toBe(false);
+	});
+
+	it("returns false when the clipboard API is missing", async () => {
+		Object.defineProperty(global, "navigator", {
+			value: {},
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(copyListText("eggs")).resolves.toBe(false);
+	});
+
+	it("shares when navigator.share succeeds", async () => {
+		const share = vi.fn().mockResolvedValue(undefined);
+		const writeText = vi.fn();
+		Object.defineProperty(global, "navigator", {
+			value: { share, clipboard: { writeText } },
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(shareListText("Title", "body")).resolves.toBe("shared");
+		expect(share).toHaveBeenCalledWith({ title: "Title", text: "body" });
+		expect(writeText).not.toHaveBeenCalled();
+	});
+
+	it("does not copy when the user dismisses the share sheet", async () => {
+		const abort = new Error("dismissed");
+		abort.name = "AbortError";
+		const writeText = vi.fn();
+		Object.defineProperty(global, "navigator", {
+			value: { share: vi.fn().mockRejectedValue(abort), clipboard: { writeText } },
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(shareListText("Title", "body")).resolves.toBe("cancelled");
+		expect(writeText).not.toHaveBeenCalled();
+	});
+
+	it("copies when share throws for another reason", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(global, "navigator", {
+			value: {
+				share: vi.fn().mockRejectedValue(new Error("unavailable")),
+				clipboard: { writeText },
+			},
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(shareListText("Title", "body")).resolves.toBe("copied");
+		expect(writeText).toHaveBeenCalledWith("body");
+	});
+
+	it("copies when share is unavailable", async () => {
+		const writeText = vi.fn().mockResolvedValue(undefined);
+		Object.defineProperty(global, "navigator", {
+			value: { clipboard: { writeText } },
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(shareListText("Title", "body")).resolves.toBe("copied");
+		expect(writeText).toHaveBeenCalledWith("body");
+	});
+
+	it("returns failed when share and copy both fail", async () => {
+		Object.defineProperty(global, "navigator", {
+			value: {
+				share: vi.fn().mockRejectedValue(new Error("unavailable")),
+				clipboard: { writeText: vi.fn().mockRejectedValue(new Error("denied")) },
+			},
+			writable: true,
+			configurable: true,
+		});
+
+		await expect(shareListText("Title", "body")).resolves.toBe("failed");
 	});
 });
