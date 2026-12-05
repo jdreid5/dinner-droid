@@ -16,6 +16,59 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  backend-typecheck:
+    name: Backend Typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: backend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate Prisma client
+        run: npx prisma generate
+        env:
+          DATABASE_URL: file:./prisma/dev.db
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
+  frontend-typecheck:
+    name: Frontend Typecheck
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Setup Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck
+        run: npx tsc --noEmit
+
   backend:
     name: Backend Tests
     runs-on: ubuntu-latest
@@ -118,3 +171,69 @@ jobs:
             ];
             fs.appendFileSync(process.env.GITHUB_STEP_SUMMARY, lines.join("\n"));
           '
+
+  backend-docker:
+    name: Backend Docker Build
+    runs-on: ubuntu-latest
+    # Build-only on PRs that touch backend/. Never push or deploy.
+    if: github.event_name == 'pull_request'
+    defaults:
+      run:
+        working-directory: backend
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Detect backend path changes
+        id: filter
+        uses: dorny/paths-filter@0e4a8c6effa4802afeda77dc8d303f8176d7dfad # v3.0.4
+        with:
+          filters: |
+            backend:
+              - 'backend/**'
+
+      - name: Skip notice
+        if: steps.filter.outputs.backend != 'true'
+        run: echo "No backend/ changes on this PR; skipping Docker build."
+
+      - name: Build backend image
+        if: steps.filter.outputs.backend == 'true'
+        run: docker build -t dinner-droid-backend:ci .
+
+      - name: Smoke-test container against throwaway /data
+        if: steps.filter.outputs.backend == 'true'
+        run: |
+          set -euo pipefail
+          DATA_DIR="$(mktemp -d)"
+          cleanup() {
+            docker rm -f dinner-droid-backend-ci >/dev/null 2>&1 || true
+            rm -rf "$DATA_DIR"
+          }
+          trap cleanup EXIT
+
+          # Empty volume only — never mount or copy production data.
+          docker run -d --name dinner-droid-backend-ci \
+            -p 3001:3001 \
+            -e DATABASE_URL='file:/data/dev.db' \
+            -e FRONTEND_ORIGIN='http://localhost:3000' \
+            -v "${DATA_DIR}:/data" \
+            dinner-droid-backend:ci
+
+          # Wait for the server (entrypoint runs migrate deploy on empty /data).
+          for i in $(seq 1 60); do
+            if curl -fsS "http://127.0.0.1:3001/api/recipes" >/dev/null 2>&1; then
+              echo "Container responded on port 3001 (/api/recipes)"
+              exit 0
+            fi
+            if ! docker ps --format '{{.Names}}' | grep -qx dinner-droid-backend-ci; then
+              echo "Container exited before becoming healthy:"
+              docker logs dinner-droid-backend-ci || true
+              exit 1
+            fi
+            sleep 2
+          done
+
+          echo "Timed out waiting for container response:"
+          docker logs dinner-droid-backend-ci || true
+          exit 1
