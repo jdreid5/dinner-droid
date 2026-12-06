@@ -190,6 +190,8 @@ model PlanItem {
   recipeId Int
   recipe   Recipe @relation(fields: [recipeId], references: [id], onDelete: Restrict)
   dayIndex Int?
+  /// When null, the shopping list uses the plan-wide portions value.
+  portions Int?
 
   @@id([planId, recipeId])
   @@index([recipeId])

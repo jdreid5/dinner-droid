@@ -33,6 +33,11 @@ export const MIN_RECIPE_LIMIT = 1;
 export const MAX_RECIPE_LIMIT = 100;
 export const DEFAULT_RECIPE_LIMIT = 16;
 export const MAX_PLAN_RECIPES = 50;
+export const MIN_PLAN_ITEM_PORTIONS = 1;
+export const MAX_PLAN_ITEM_PORTIONS = 20;
+export const PLAN_ITEM_PORTIONS_ERROR = "portions must be an integer from 1 to 20, or null";
+export const PLAN_ITEM_PORTIONS_ARRAY_ERROR =
+	"portions must be an array of the same length as recipeIds";
 
 export const DEFAULT_LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_LOGIN_MAX = 15;
@@ -118,8 +123,34 @@ export function parseSearchTerm(raw: unknown): string {
 }
 
 export type CreatePlanValidationResult =
-	| { ok: true; recipeIds: number[]; startsOn: Date; notes: string | null }
+	| {
+			ok: true;
+			recipeIds: number[];
+			startsOn: Date;
+			notes: string | null;
+			portions: (number | null)[];
+	  }
 	| { ok: false; error: string };
+
+export type PlanItemPortionsValidation =
+	| { ok: true; portions: number | null }
+	| { ok: false; error: string };
+
+/** A positive integer from 1 to 20, or null to clear a per-recipe override. */
+export function validatePlanItemPortions(raw: unknown): PlanItemPortionsValidation {
+	if (raw === null) {
+		return { ok: true, portions: null };
+	}
+	if (
+		typeof raw !== "number" ||
+		!Number.isSafeInteger(raw) ||
+		raw < MIN_PLAN_ITEM_PORTIONS ||
+		raw > MAX_PLAN_ITEM_PORTIONS
+	) {
+		return { ok: false, error: PLAN_ITEM_PORTIONS_ERROR };
+	}
+	return { ok: true, portions: raw };
+}
 
 const ISO_DATE_ONLY_REGEX = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -191,7 +222,89 @@ export function validateCreatePlanBody(body: unknown): CreatePlanValidationResul
 		notes = b.notes;
 	}
 
-	return { ok: true, recipeIds, startsOn, notes };
+	let portions: (number | null)[];
+	if (b.portions === undefined) {
+		portions = recipeIds.map(() => null);
+	} else if (!Array.isArray(b.portions) || b.portions.length !== recipeIds.length) {
+		return { ok: false, error: PLAN_ITEM_PORTIONS_ARRAY_ERROR };
+	} else {
+		portions = [];
+		for (const value of b.portions) {
+			const parsed = validatePlanItemPortions(value);
+			if (!parsed.ok) return parsed;
+			portions.push(parsed.portions);
+		}
+	}
+
+	return { ok: true, recipeIds, startsOn, notes, portions };
+}
+
+export type ShoppingListIngredientInput = {
+	qty: number | null;
+	unit: string | null;
+	ingredient: {
+		id: number;
+		name: string;
+		isPantry: boolean;
+	};
+};
+
+export type ShoppingListPlanItemInput = {
+	portions: number | null;
+	recipe: {
+		servings: number | null;
+		items: ShoppingListIngredientInput[];
+	};
+};
+
+export type AggregatedShoppingListItem = {
+	ingredientId: number;
+	name: string;
+	qty: number | null;
+	unit: string | null;
+	isPantry: boolean;
+};
+
+/**
+ * Scale each plan recipe by its own portions when set, otherwise by the
+ * plan-wide portions value. Null per-recipe portions keep the previous
+ * behaviour: `planWidePortions / (recipe.servings ?? 2)`.
+ */
+export function aggregateShoppingList(
+	planItems: ShoppingListPlanItemInput[],
+	planWidePortions: number,
+): AggregatedShoppingListItem[] {
+	const totals = new Map<
+		string,
+		{ ingredientId: number; name: string; qty: number; unit: string | null; isPantry: boolean }
+	>();
+
+	for (const planItem of planItems) {
+		const portions = planItem.portions ?? planWidePortions;
+		const baseServings = planItem.recipe.servings ?? 2;
+		const scale = portions / baseServings;
+
+		for (const ri of planItem.recipe.items) {
+			const key = ri.ingredient.name + "|" + (ri.unit ?? "");
+			const cur = totals.get(key) ?? {
+				ingredientId: ri.ingredient.id,
+				name: ri.ingredient.name,
+				qty: 0,
+				unit: ri.unit ?? null,
+				isPantry: ri.ingredient.isPantry,
+			};
+			cur.qty += (ri.qty ?? 1) * scale;
+			totals.set(key, cur);
+		}
+	}
+
+	return [...totals.values()].map((v) => ({
+		ingredientId: v.ingredientId,
+		name: v.name,
+		qty: v.qty > 0 ? Math.round(v.qty * 100) / 100 : null,
+		unit: v.unit,
+		isPantry: v.isPantry,
+	}));
 }
 
 function normalizeIpCandidate(raw: string | undefined | null): string | null {
@@ -424,6 +537,74 @@ function formatProductChoice(choice: ProductChoiceRecord) {
 	};
 }
 
+function parseRouteId(raw: unknown): number | null {
+	const value = Array.isArray(raw) ? raw[0] : raw;
+	if (typeof value !== "string" && typeof value !== "number") return null;
+	if (typeof value === "string" && !/^\d+$/.test(value)) return null;
+	const parsed = typeof value === "number" ? value : Number(value);
+	if (!Number.isSafeInteger(parsed) || parsed <= 0) return null;
+	return parsed;
+}
+
+const planItemRecipeSelect = {
+	id: true,
+	title: true,
+	imageUrl: true,
+	cookMinutes: true,
+	servings: true,
+} as const;
+
+type PlanItemJsonSource = {
+	recipeId: number;
+	dayIndex: number | null;
+	portions: number | null;
+	recipe: {
+		title: string;
+		imageUrl: string | null;
+		cookMinutes: number | null;
+		servings: number | null;
+	};
+};
+
+function serializePlanItem(item: PlanItemJsonSource) {
+	return {
+		recipeId: item.recipeId,
+		title: item.recipe.title,
+		imageUrl: item.recipe.imageUrl,
+		cookMinutes: item.recipe.cookMinutes,
+		dayIndex: item.dayIndex,
+		portions: item.portions,
+		servings: item.recipe.servings,
+	};
+}
+
+function serializePlan(plan: {
+	id: number;
+	startsOn: Date;
+	notes: string | null;
+	createdAt: Date;
+	items: PlanItemJsonSource[];
+}) {
+	return {
+		id: plan.id,
+		startsOn: plan.startsOn.toISOString(),
+		notes: plan.notes,
+		createdAt: plan.createdAt.toISOString(),
+		items: plan.items.map(serializePlanItem),
+	};
+}
+
+const planWithItemsInclude = {
+	items: {
+		include: {
+			recipe: {
+				select: planItemRecipeSelect,
+			},
+		},
+		orderBy: { dayIndex: "asc" as const },
+	},
+};
+
 export function createApp(options: CreateAppOptions = {}): Express {
 	const env = options.env ?? process.env;
 	const frontendOrigin = options.frontendOrigin ?? resolveFrontendOrigin(env);
@@ -569,33 +750,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			const plans = await prisma.plan.findMany({
 				where: { ownerId: req.auth!.user.id },
 				orderBy: { startsOn: "desc" },
-				include: {
-					items: {
-						include: {
-							recipe: {
-								select: { id: true, title: true, imageUrl: true, cookMinutes: true },
-							},
-						},
-						orderBy: { dayIndex: "asc" },
-					},
-				},
+				include: planWithItemsInclude,
 			});
 
-			return res.json(
-				plans.map((plan) => ({
-					id: plan.id,
-					startsOn: plan.startsOn.toISOString(),
-					notes: plan.notes,
-					createdAt: plan.createdAt.toISOString(),
-					items: plan.items.map((item) => ({
-						recipeId: item.recipeId,
-						title: item.recipe.title,
-						imageUrl: item.recipe.imageUrl,
-						cookMinutes: item.recipe.cookMinutes,
-						dayIndex: item.dayIndex,
-					})),
-				})),
-			);
+			return res.json(plans.map(serializePlan));
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans", true);
 		}
@@ -611,16 +769,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 			const plan = await prisma.plan.findUnique({
 				where: { id },
-				include: {
-					items: {
-						include: {
-							recipe: {
-								select: { id: true, title: true, imageUrl: true, cookMinutes: true },
-							},
-						},
-						orderBy: { dayIndex: "asc" },
-					},
-				},
+				include: planWithItemsInclude,
 			});
 
 			if (!plan) {
@@ -631,19 +780,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			return res.json({
-				id: plan.id,
-				startsOn: plan.startsOn.toISOString(),
-				notes: plan.notes,
-				createdAt: plan.createdAt.toISOString(),
-				items: plan.items.map((item) => ({
-					recipeId: item.recipeId,
-					title: item.recipe.title,
-					imageUrl: item.recipe.imageUrl,
-					cookMinutes: item.recipe.cookMinutes,
-					dayIndex: item.dayIndex,
-				})),
-			});
+			return res.json(serializePlan(plan));
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans/:id", true);
 		}
@@ -656,7 +793,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(400).json({ error: validated.error });
 			}
 
-			const { recipeIds, startsOn, notes } = validated;
+			const { recipeIds, startsOn, notes, portions } = validated;
 
 			const plan = await prisma.plan.create({
 				data: {
@@ -664,34 +801,17 @@ export function createApp(options: CreateAppOptions = {}): Express {
 					notes,
 					ownerId: req.auth!.user.id,
 					items: {
-						create: recipeIds.map((id, i) => ({ recipeId: id, dayIndex: i })),
+						create: recipeIds.map((recipeId, i) => ({
+							recipeId,
+							dayIndex: i,
+							portions: portions[i] ?? null,
+						})),
 					},
 				},
-				include: {
-					items: {
-						include: {
-							recipe: {
-								select: { id: true, title: true, imageUrl: true, cookMinutes: true },
-							},
-						},
-						orderBy: { dayIndex: "asc" },
-					},
-				},
+				include: planWithItemsInclude,
 			});
 
-			return res.json({
-				id: plan.id,
-				startsOn: plan.startsOn.toISOString(),
-				notes: plan.notes,
-				createdAt: plan.createdAt.toISOString(),
-				items: plan.items.map((item) => ({
-					recipeId: item.recipeId,
-					title: item.recipe.title,
-					imageUrl: item.recipe.imageUrl,
-					cookMinutes: item.recipe.cookMinutes,
-					dayIndex: item.dayIndex,
-				})),
-			});
+			return res.json(serializePlan(plan));
 		} catch (err: unknown) {
 			const code =
 				typeof err === "object" && err !== null && "code" in err
@@ -701,6 +821,62 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(400).json({ error: "One or more recipeIds do not exist" });
 			}
 			return sendServerError(res, err, "POST /api/plans", true);
+		}
+	});
+
+	app.patch("/api/plans/:id/items/:recipeId", authenticate, async (req: Request, res: Response) => {
+		try {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
+				return res.status(400).json({ error: "Invalid plan ID" });
+			}
+			const recipeId = parseRouteId(req.params.recipeId);
+			if (recipeId === null) {
+				return res.status(400).json({ error: "Invalid recipe ID" });
+			}
+
+			if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+				return res.status(400).json({ error: "Invalid request body" });
+			}
+			const body = req.body as Record<string, unknown>;
+			if (!Object.prototype.hasOwnProperty.call(body, "portions")) {
+				return res.status(400).json({ error: PLAN_ITEM_PORTIONS_ERROR });
+			}
+			const validated = validatePlanItemPortions(body.portions);
+			if (!validated.ok) {
+				return res.status(400).json({ error: validated.error });
+			}
+
+			const plan = await prisma.plan.findUnique({
+				where: { id },
+				select: { id: true, ownerId: true },
+			});
+			if (!plan) {
+				return res.status(404).json({ error: "Plan not found" });
+			}
+			if (plan.ownerId !== req.auth!.user.id) {
+				return res.status(403).json({ error: "Forbidden" });
+			}
+
+			const existing = await prisma.planItem.findUnique({
+				where: { planId_recipeId: { planId: id, recipeId } },
+				select: { planId: true },
+			});
+			if (!existing) {
+				return res.status(404).json({ error: "Plan item not found" });
+			}
+
+			const updated = await prisma.planItem.update({
+				where: { planId_recipeId: { planId: id, recipeId } },
+				data: { portions: validated.portions },
+				include: {
+					recipe: { select: planItemRecipeSelect },
+				},
+			});
+
+			return res.json(serializePlanItem(updated));
+		} catch (err: unknown) {
+			return sendServerError(res, err, "PATCH /api/plans/:id/items/:recipeId", true);
 		}
 	});
 
@@ -745,7 +921,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(400).json({ error: "Invalid plan ID" });
 			}
 
-			const portions = Number(req.query.portions) || 2;
+			const planWidePortions = Number(req.query.portions) || 2;
 
 			const plan = await prisma.plan.findUnique({
 				where: { id },
@@ -770,38 +946,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			const totals = new Map<
-				string,
-				{ ingredientId: number; name: string; qty: number; unit: string | null; isPantry: boolean }
-			>();
-
-			for (const planItem of plan.items) {
-				const baseServings = planItem.recipe.servings ?? 2;
-				const scale = portions / baseServings;
-
-				for (const ri of planItem.recipe.items) {
-					const key = ri.ingredient.name + "|" + (ri.unit ?? "");
-					const cur = totals.get(key) ?? {
-						ingredientId: ri.ingredient.id,
-						name: ri.ingredient.name,
-						qty: 0,
-						unit: ri.unit ?? null,
-						isPantry: ri.ingredient.isPantry,
-					};
-					cur.qty += (ri.qty ?? 1) * scale;
-					totals.set(key, cur);
-				}
-			}
-
-			const items = [...totals.values()].map((v) => ({
-				ingredientId: v.ingredientId,
-				name: v.name,
-				qty: v.qty > 0 ? Math.round(v.qty * 100) / 100 : null,
-				unit: v.unit,
-				isPantry: v.isPantry,
-			}));
-
-			return res.json({ items });
+			return res.json({ items: aggregateShoppingList(plan.items, planWidePortions) });
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans/:id/shopping-list", true);
 		}
