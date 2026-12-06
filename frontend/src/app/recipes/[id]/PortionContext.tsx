@@ -1,14 +1,27 @@
 "use client";
 import { createContext, useContext, useState } from "react";
+import { resolveBaseServings } from "./portionScale";
 
-type Portion = { portions: number; setPortions: (n: number) => void };
+type Portion = {
+	portions: number;
+	setPortions: (n: number) => void;
+	baseServings: number;
+};
+
 const PortionContext = createContext<Portion | null>(null);
 
-export function PortionProvider({ children }: { children: React.ReactNode }) {
-	const [portions, setPortions] = useState(2);
+export function PortionProvider({
+	children,
+	servings,
+}: {
+	children: React.ReactNode;
+	servings?: number | null;
+}) {
+	const baseServings = resolveBaseServings(servings);
+	const [portions, setPortions] = useState(baseServings);
 
 	return (
-		<PortionContext.Provider value={{ portions, setPortions}}>
+		<PortionContext.Provider value={{ portions, setPortions, baseServings }}>
 			{children}
 		</PortionContext.Provider>
 	);
