@@ -1,4 +1,4 @@
-import type { Recipe, Plan, ShoppingListItem, User, FavouriteRecipe, ProductChoice } from "@/app/types/recipe";
+import type { Recipe, Plan, PlanItemSummary, ShoppingListItem, User, FavouriteRecipe, ProductChoice } from "@/app/types/recipe";
 import type { RetailerSlug } from "@/lib/retailer";
 
 export class ApiError extends Error {
@@ -148,15 +148,44 @@ export async function getPlan(id: string | number): Promise<Plan> {
 	return res.json();
 }
 
-export async function createPlan(recipeIds: number[], notes?: string): Promise<Plan> {
+export async function createPlan(
+	recipeIds: number[],
+	notes?: string,
+	portions?: (number | null)[],
+): Promise<Plan> {
+	const body: {
+		recipeIds: number[];
+		notes?: string;
+		portions?: (number | null)[];
+	} = { recipeIds };
+	if (notes !== undefined) body.notes = notes;
+	if (portions !== undefined) body.portions = portions;
+
 	const res = await fetch(`${getApiBase()}/api/plans`, {
 		method: "POST",
 		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
-		body: JSON.stringify({ recipeIds, notes }),
+		body: JSON.stringify(body),
 		credentials: "same-origin",
 	});
 	if (!res.ok) {
 		throw await apiError(res, "Failed to create plan");
+	}
+	return res.json();
+}
+
+export async function updatePlanItemPortions(
+	planId: string | number,
+	recipeId: number,
+	portions: number | null,
+): Promise<PlanItemSummary> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}/items/${recipeId}`, {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify({ portions }),
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to update portions");
 	}
 	return res.json();
 }

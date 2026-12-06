@@ -8,7 +8,9 @@ import {
 	type PlanDraftRecipe,
 } from "@/app/context/PlanDraftContext";
 import { createPlan } from "@/lib/api";
+import { normalizePlanItemPortions } from "@/lib/portions";
 import { Badge, Button, Input, SectionHeading, Textarea } from "@/app/components/ui";
+import RecipePortionControl from "../RecipePortionControl";
 
 async function searchRecipes(query: string): Promise<Recipe[]> {
 	const endpoint = query
@@ -31,6 +33,7 @@ export default function PlanBuilder({
 		addRecipe,
 		removeRecipe,
 		setNotes,
+		setRecipePortions,
 		mergeRecipes,
 		clearDraft,
 	} = usePlanDraft();
@@ -79,9 +82,11 @@ export default function PlanBuilder({
 		setSubmitting(true);
 		setError(null);
 		try {
+			const portions = selected.map((recipe) => normalizePlanItemPortions(recipe.portions));
 			const plan = await createPlan(
 				selected.map((s) => s.id),
 				notes || undefined,
+				portions.some((value) => value !== null) ? portions : undefined,
 			);
 			clearDraft();
 			router.push(`/plan/${plan.id}`);
@@ -178,36 +183,55 @@ export default function PlanBuilder({
 						Search and add recipes to get started.
 					</p>
 				) : (
-					<ul className="mb-4 flex flex-col gap-2">
-						{selected.map((s, i) => (
-							<li
-								key={s.id}
-								className="flex items-center gap-3 rounded-md bg-background px-3 py-2"
-							>
-								<span className="w-5 text-right text-xs tabular-nums text-muted">
-									{i + 1}.
-								</span>
-								{s.imageUrl && (
-									<img
-										src={s.imageUrl}
-										alt=""
-										className="h-9 w-9 flex-shrink-0 rounded object-cover"
-									/>
-								)}
-								<span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
-									{s.title}
-								</span>
-								<button
-									type="button"
-									onClick={() => removeRecipe(s.id)}
-									className="inline-flex h-7 w-7 flex-shrink-0 items-center justify-center rounded-md text-lg leading-none text-muted transition-colors hover:bg-surface hover:text-red-600 dark:hover:text-red-400"
-									aria-label={`Remove ${s.title}`}
+					<>
+						<p className="mb-3 text-xs text-muted">
+							Choose portions for a recipe, or leave it on the overall shopping-list setting.
+						</p>
+						<ul className="mb-4 flex flex-col gap-2">
+						{selected.map((s, i) => {
+							const portions = normalizePlanItemPortions(s.portions);
+							return (
+								<li
+									key={s.id}
+									data-portion-override={portions !== null ? "true" : "false"}
+									className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md px-3 py-2 ${
+										portions !== null
+											? "bg-accent/10 ring-1 ring-inset ring-accent/40"
+											: "bg-background"
+									}`}
 								>
-									&times;
-								</button>
-							</li>
-						))}
-					</ul>
+									<span className="w-5 text-right text-xs tabular-nums text-muted">
+										{i + 1}.
+									</span>
+									{s.imageUrl && (
+										<img
+											src={s.imageUrl}
+											alt=""
+											className="h-9 w-9 flex-shrink-0 rounded object-cover"
+										/>
+									)}
+									<span className="min-w-0 flex-1 truncate text-sm font-medium text-ink">
+										{s.title}
+									</span>
+									<RecipePortionControl
+										recipeId={s.id}
+										recipeTitle={s.title}
+										portions={portions}
+										onChange={(next) => setRecipePortions(s.id, next)}
+									/>
+									<button
+										type="button"
+										onClick={() => removeRecipe(s.id)}
+										className="inline-flex h-11 w-11 flex-shrink-0 items-center justify-center rounded-md text-lg leading-none text-muted transition-colors hover:bg-surface hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent dark:hover:text-red-400"
+										aria-label={`Remove ${s.title}`}
+									>
+										&times;
+									</button>
+								</li>
+							);
+						})}
+						</ul>
+					</>
 				)}
 
 				<Textarea

@@ -8,11 +8,14 @@ import {
 	useState,
 } from "react";
 import type { Recipe } from "@/app/types/recipe";
+import { normalizePlanItemPortions } from "@/lib/portions";
 
 export type PlanDraftRecipe = Pick<
 	Recipe,
 	"id" | "title" | "imageUrl" | "cookMinutes"
->;
+> & {
+	portions?: number | null;
+};
 
 type PlanDraft = {
 	recipes: PlanDraftRecipe[];
@@ -27,6 +30,7 @@ type PlanDraftContextValue = {
 	addRecipe: (recipe: PlanDraftRecipe) => void;
 	removeRecipe: (id: number) => void;
 	setNotes: (notes: string) => void;
+	setRecipePortions: (id: number, portions: number | null) => void;
 	mergeRecipes: (recipes: PlanDraftRecipe[]) => void;
 	clearDraft: () => void;
 };
@@ -56,12 +60,16 @@ function readStoredDraft(): PlanDraft {
 		if (!parsed || typeof parsed !== "object") return EMPTY_DRAFT;
 		const draft = parsed as Record<string, unknown>;
 		const recipes = Array.isArray(draft.recipes)
-			? draft.recipes.filter(isPlanDraftRecipe).map((r) => ({
-					id: r.id,
-					title: r.title,
-					imageUrl: (r.imageUrl as string | null | undefined) ?? null,
-					cookMinutes: (r.cookMinutes as number | null | undefined) ?? null,
-				}))
+			? draft.recipes.filter(isPlanDraftRecipe).map((r) => {
+					const raw = r as PlanDraftRecipe & { portions?: unknown };
+					return {
+						id: r.id,
+						title: r.title,
+						imageUrl: (r.imageUrl as string | null | undefined) ?? null,
+						cookMinutes: (r.cookMinutes as number | null | undefined) ?? null,
+						portions: normalizePlanItemPortions(raw.portions),
+					};
+				})
 			: [];
 		const notes = typeof draft.notes === "string" ? draft.notes : "";
 		const updatedAt =
@@ -82,11 +90,13 @@ function persistDraft(draft: PlanDraft) {
 }
 
 function normalizeRecipe(recipe: PlanDraftRecipe): PlanDraftRecipe {
+	const raw = recipe as PlanDraftRecipe & { portions?: unknown };
 	return {
 		id: recipe.id,
 		title: recipe.title,
 		imageUrl: recipe.imageUrl ?? null,
 		cookMinutes: recipe.cookMinutes ?? null,
+		portions: normalizePlanItemPortions(raw.portions),
 	};
 }
 
@@ -133,6 +143,22 @@ export function PlanDraftProvider({ children }: { children: React.ReactNode }) {
 		});
 	}, []);
 
+	const setRecipePortions = useCallback((id: number, portions: number | null) => {
+		const normalized = portions === null ? null : normalizePlanItemPortions(portions);
+		if (portions !== null && normalized === null) return;
+		setDraft((prev) => {
+			if (!prev.recipes.some((recipe) => recipe.id === id)) return prev;
+			const next = withTimestamp(
+				prev.recipes.map((recipe) =>
+					recipe.id === id ? { ...recipe, portions: normalized } : recipe,
+				),
+				prev.notes,
+			);
+			persistDraft(next);
+			return next;
+		});
+	}, []);
+
 	const mergeRecipes = useCallback((incoming: PlanDraftRecipe[]) => {
 		if (incoming.length === 0) return;
 		setDraft((prev) => {
@@ -165,6 +191,7 @@ export function PlanDraftProvider({ children }: { children: React.ReactNode }) {
 			addRecipe,
 			removeRecipe,
 			setNotes,
+			setRecipePortions,
 			mergeRecipes,
 			clearDraft,
 		}),
@@ -174,6 +201,7 @@ export function PlanDraftProvider({ children }: { children: React.ReactNode }) {
 			addRecipe,
 			removeRecipe,
 			setNotes,
+			setRecipePortions,
 			mergeRecipes,
 			clearDraft,
 		],

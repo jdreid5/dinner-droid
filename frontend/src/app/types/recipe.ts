@@ -45,6 +45,9 @@ export type PlanItemSummary = {
 	imageUrl: string | null;
 	cookMinutes: number | null;
 	dayIndex: number | null;
+	/** Per-recipe override. Null uses the plan-wide portion count. */
+	portions: number | null;
+	servings: number | null;
 };
 
 export type Plan = {

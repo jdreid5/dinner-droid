@@ -63,7 +63,7 @@ export default async function ShoppingListPage({
 			<p className="mb-6 mt-2 text-sm text-muted">
 				For plan: {formatDate(plan.startsOn)} &mdash; {plan.items.length} recipe{plan.items.length !== 1 && "s"}
 			</p>
-			<ShoppingList planId={Number(id)} />
+			<ShoppingList planId={Number(id)} planItems={plan.items} />
 		</PageContainer>
 	);
 }
