@@ -1,11 +1,12 @@
 "use client";
 
 import { usePortions } from "./PortionContext";
+import { portionOptions } from "./portionScale";
 import { Select } from "@/app/components/ui";
 
 export function PortionSelector() {
-	const { portions, setPortions } = usePortions();
-	const options: number[] = [1, 2, 3, 4, 5];
+	const { portions, setPortions, baseServings } = usePortions();
+	const options = portionOptions(baseServings);
 
 	return (
 		<div className="mb-4 flex items-center gap-3">

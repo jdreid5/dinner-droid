@@ -17,7 +17,7 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
 
 	return (
 		<PageContainer>
-			<PortionProvider>
+			<PortionProvider key={recipe.id} servings={recipe.servings}>
 				<div className="mb-10 grid gap-6 md:grid-cols-2 md:gap-8">
 					<img
 						src={recipe.imageUrl || ""}
