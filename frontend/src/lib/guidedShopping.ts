@@ -1,4 +1,5 @@
 import type { ShoppingListItem } from "@/app/types/recipe";
+import { groupShoppingList } from "@/lib/aisles";
 import {
 	buildRetailerSearchUrl,
 	isSafeHttpsUrl,
@@ -161,14 +162,14 @@ export function updateGuidedProgress(
 	writeGuidedProgress(planId, next);
 }
 
+/** Shopping items in aisle order, then pantry items. Hidden pantry items are dropped. */
 export function toKeyedShoppingItems(
 	items: ShoppingListItem[],
 	hidePantry: boolean,
 ): KeyedShoppingItem[] {
-	const shopping = items.filter((item) => !item.isPantry);
-	const visible = hidePantry
-		? shopping
-		: [...shopping, ...items.filter((item) => item.isPantry)];
+	const { aisles, pantryItems } = groupShoppingList(items);
+	const shopping = aisles.flatMap((group) => group.items);
+	const visible = hidePantry ? shopping : [...shopping, ...pantryItems];
 	return visible.map((item) => ({ ...item, key: shoppingItemKey(item) }));
 }
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useRef, useSyncExternalStore, useCallback, useMemo } from "react";
+import { Fragment, useState, useEffect, useRef, useSyncExternalStore, useCallback, useMemo } from "react";
 import Link from "next/link";
 import type { ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 import {
@@ -24,6 +24,7 @@ import {
 	RETAILERS,
 	type RetailerSlug,
 } from "@/lib/retailer";
+import { groupShoppingList } from "@/lib/aisles";
 import {
 	buildPlainTextList,
 	calculateProgress,
@@ -300,7 +301,8 @@ export default function ShoppingList({ planId }: { planId: number }) {
 	}, [editingKey]);
 
 	const shoppingItems = items.filter((i) => !i.isPantry);
-	const pantryItems = items.filter((i) => i.isPantry);
+	const grouped = useMemo(() => groupShoppingList(items), [items]);
+	const pantryItems = grouped.pantryItems;
 	const keyedVisible = useMemo(
 		() => toKeyedShoppingItems(items, hidePantry),
 		[items, hidePantry],
@@ -936,7 +938,11 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					/>
 				) : (
 					<>
-						{renderSection("", shoppingItems)}
+						{grouped.aisles.map((group) => (
+							<Fragment key={group.aisle}>
+								{renderSection(group.aisle, group.items)}
+							</Fragment>
+						))}
 						{!hidePantry && renderSection("Pantry Ingredients", pantryItems)}
 					</>
 				)

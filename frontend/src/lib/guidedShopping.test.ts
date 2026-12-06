@@ -265,10 +265,10 @@ describe("guided shopping list ordering", () => {
 		{ name: "onions", qty: 2, unit: null, isPantry: false },
 	];
 
-	it("orders shopping items before pantry items", () => {
+	it("orders shopping items by aisle before pantry items", () => {
 		expect(toKeyedShoppingItems(items, false).map((item) => item.key)).toEqual([
-			"chicken breast|g",
 			"onions|",
+			"chicken breast|g",
 			"salt|",
 			"pepper|",
 		]);
@@ -276,8 +276,29 @@ describe("guided shopping list ordering", () => {
 
 	it("drops pantry items when they are hidden", () => {
 		expect(toKeyedShoppingItems(items, true).map((item) => item.name)).toEqual([
-			"chicken breast",
 			"onions",
+			"chicken breast",
+		]);
+	});
+
+	it("follows aisle order for a mixed basket", () => {
+		const basket: ShoppingListItem[] = [
+			{ name: "rice", qty: 1, unit: null, isPantry: false },
+			{ name: "cheddar", qty: 1, unit: null, isPantry: false },
+			{ name: "salt", qty: null, unit: null, isPantry: true },
+			{ name: "chicken breast", qty: 1, unit: null, isPantry: false },
+			{ name: "onions", qty: 1, unit: null, isPantry: false },
+			{ name: "pepper", qty: null, unit: null, isPantry: true },
+			{ name: "bread", qty: 1, unit: null, isPantry: false },
+		];
+		expect(toKeyedShoppingItems(basket, false).map((item) => item.name)).toEqual([
+			"onions",
+			"chicken breast",
+			"cheddar",
+			"bread",
+			"rice",
+			"salt",
+			"pepper",
 		]);
 	});
 });
