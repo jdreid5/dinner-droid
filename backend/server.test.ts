@@ -5,14 +5,19 @@ import type { PrismaClient } from "./generated/prisma/client";
 import {
 	createApp,
 	DEFAULT_RECIPE_LIMIT,
+	MAX_PLAN_ITEM_PORTIONS,
 	MAX_PLAN_RECIPES,
 	MAX_RECIPE_LIMIT,
+	MIN_PLAN_ITEM_PORTIONS,
 	MIN_RECIPE_LIMIT,
+	PLAN_ITEM_PORTIONS_ARRAY_ERROR,
+	PLAN_ITEM_PORTIONS_ERROR,
 	parseRecipeLimit,
 	parseSearchTerm,
 	PLACEHOLDER_FRONTEND_ORIGIN,
 	resolveFrontendOrigin,
 	validateCreatePlanBody,
+	validatePlanItemPortions,
 } from "./server";
 
 describe("resolveFrontendOrigin", () => {
@@ -185,6 +190,83 @@ describe("validateCreatePlanBody", () => {
 			expect(withoutDate.recipeIds).toEqual([42]);
 			expect(withoutDate.startsOn).toBeInstanceOf(Date);
 			expect(withoutDate.notes).toBeNull();
+			expect(withoutDate.portions).toEqual([null]);
+		}
+	});
+
+	it("accepts per-recipe portions of 1, 20, and null", () => {
+		const result = validateCreatePlanBody({
+			recipeIds: [1, 2, 3],
+			portions: [MIN_PLAN_ITEM_PORTIONS, null, MAX_PLAN_ITEM_PORTIONS],
+		});
+		expect(result.ok).toBe(true);
+		if (result.ok) {
+			expect(result.portions).toEqual([1, null, 20]);
+		}
+	});
+
+	it("rejects out-of-range, non-integer, and mis-shaped portions", () => {
+		for (const portions of [
+			[0],
+			[-1],
+			[21],
+			[1.5],
+			[Number.NaN],
+			[Number.POSITIVE_INFINITY],
+			["4"],
+			[true],
+			[undefined],
+			[[]],
+			[{}],
+		]) {
+			const result = validateCreatePlanBody({ recipeIds: [1], portions });
+			expect(result.ok).toBe(false);
+			if (!result.ok) {
+				expect(result.error).toBe(PLAN_ITEM_PORTIONS_ERROR);
+			}
+		}
+
+		for (const portions of [null, 4, "4", { "1": 4 }, [1], [1, null, 2]]) {
+			const result = validateCreatePlanBody({ recipeIds: [1, 2], portions });
+			expect(result.ok).toBe(false);
+			if (!result.ok) {
+				expect(result.error).toBe(PLAN_ITEM_PORTIONS_ARRAY_ERROR);
+			}
+		}
+	});
+});
+
+describe("validatePlanItemPortions", () => {
+	it("accepts integers from 1 to 20 and null", () => {
+		expect(validatePlanItemPortions(null)).toEqual({ ok: true, portions: null });
+		expect(validatePlanItemPortions(1)).toEqual({ ok: true, portions: 1 });
+		expect(validatePlanItemPortions(20)).toEqual({ ok: true, portions: 20 });
+		expect(validatePlanItemPortions(8)).toEqual({ ok: true, portions: 8 });
+	});
+
+	it("rejects out-of-range and non-integer values", () => {
+		for (const raw of [
+			undefined,
+			0,
+			-1,
+			21,
+			1.5,
+			4.0 + 0.2,
+			Number.NaN,
+			Number.POSITIVE_INFINITY,
+			"4",
+			"1",
+			true,
+			false,
+			[],
+			{},
+			[4],
+		]) {
+			const result = validatePlanItemPortions(raw);
+			expect(result.ok).toBe(false);
+			if (!result.ok) {
+				expect(result.error).toBe(PLAN_ITEM_PORTIONS_ERROR);
+			}
 		}
 	});
 });
@@ -215,16 +297,20 @@ describe("HTTP endpoints and CORS", () => {
 			startsOn: data.startsOn,
 			notes: data.notes,
 			createdAt: new Date("2026-12-04T00:00:00.000Z"),
-			items: data.items.create.map((item: { recipeId: number; dayIndex: number }) => ({
-				recipeId: item.recipeId,
-				dayIndex: item.dayIndex,
-				recipe: {
-					id: item.recipeId,
-					title: `Recipe ${item.recipeId}`,
-					imageUrl: null,
-					cookMinutes: 20,
-				},
-			})),
+			items: data.items.create.map(
+				(item: { recipeId: number; dayIndex: number; portions?: number | null }) => ({
+					recipeId: item.recipeId,
+					dayIndex: item.dayIndex,
+					portions: item.portions ?? null,
+					recipe: {
+						id: item.recipeId,
+						title: `Recipe ${item.recipeId}`,
+						imageUrl: null,
+						cookMinutes: 20,
+						servings: 4,
+					},
+				}),
+			),
 		}));
 
 		const prisma = {
@@ -360,6 +446,19 @@ describe("HTTP endpoints and CORS", () => {
 		expect(tooMany.status).toBe(400);
 		expect(planCreate).not.toHaveBeenCalled();
 
+		for (const portions of [[0, 1], [21, 1], [1.5, 1], ["4", 1], [true, 1], [1], null]) {
+			const badPortions = await fetch(`${baseUrl}/api/plans`, {
+				method: "POST",
+				headers,
+				body: JSON.stringify({ recipeIds: [1, 2], portions }),
+			});
+			expect(badPortions.status).toBe(400);
+			expect(await badPortions.json()).toEqual({
+				error: expect.stringContaining("portions"),
+			});
+		}
+		expect(planCreate).not.toHaveBeenCalled();
+
 		const valid = await fetch(`${baseUrl}/api/plans`, {
 			method: "POST",
 			headers,
@@ -367,6 +466,51 @@ describe("HTTP endpoints and CORS", () => {
 		});
 		expect(valid.status).toBe(200);
 		expect(planCreate).toHaveBeenCalledTimes(1);
+		expect(planCreate.mock.calls[0]?.[0].data.items.create).toEqual([
+			{ recipeId: 1, dayIndex: 0, portions: null },
+			{ recipeId: 2, dayIndex: 1, portions: null },
+		]);
+
+		const withPortions = await fetch(`${baseUrl}/api/plans`, {
+			method: "POST",
+			headers,
+			body: JSON.stringify({
+				recipeIds: [1, 2],
+				startsOn: "2026-12-04",
+				portions: [3, null],
+			}),
+		});
+		expect(withPortions.status).toBe(200);
+		expect(await withPortions.json()).toEqual({
+			id: 101,
+			startsOn: "2026-12-04T00:00:00.000Z",
+			notes: null,
+			createdAt: "2026-12-04T00:00:00.000Z",
+			items: [
+				{
+					recipeId: 1,
+					title: "Recipe 1",
+					imageUrl: null,
+					cookMinutes: 20,
+					dayIndex: 0,
+					portions: 3,
+					servings: 4,
+				},
+				{
+					recipeId: 2,
+					title: "Recipe 2",
+					imageUrl: null,
+					cookMinutes: 20,
+					dayIndex: 1,
+					portions: null,
+					servings: 4,
+				},
+			],
+		});
+		expect(planCreate.mock.calls[1]?.[0].data.items.create).toEqual([
+			{ recipeId: 1, dayIndex: 0, portions: 3 },
+			{ recipeId: 2, dayIndex: 1, portions: null },
+		]);
 
 		planCreate.mockRejectedValueOnce({ code: "P2003" });
 		const missingRecipe = await fetch(`${baseUrl}/api/plans`, {
