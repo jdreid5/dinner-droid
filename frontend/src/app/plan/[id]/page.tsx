@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { ApiError, getPlan } from "@/lib/api";
 import { notFound, redirect } from "next/navigation";
 import { PageContainer, SectionHeading } from "@/app/components/ui";
+import PlanItems from "../PlanItems";
 import PlanDeleteButton from "./PlanDeleteButton";
 
 function formatDate(iso: string) {
@@ -69,36 +70,7 @@ export default async function PlanDetailPage({
 				<PlanDeleteButton planId={plan.id} />
 			</div>
 
-			<ul className="mb-8 flex flex-col gap-2">
-				{plan.items.map((item, i) => (
-					<li
-						key={item.recipeId}
-						className="flex items-center gap-3 rounded-xl border border-border bg-surface px-4 py-3"
-					>
-						<span className="w-5 text-right text-sm tabular-nums text-muted">
-							{i + 1}.
-						</span>
-						{item.imageUrl && (
-							<img
-								src={item.imageUrl}
-								alt={item.title}
-								className="h-12 w-12 flex-shrink-0 rounded object-cover"
-							/>
-						)}
-						<Link
-							href={`/recipes/${item.recipeId}`}
-							className="flex-1 font-medium text-ink transition-colors hover:text-accent"
-						>
-							{item.title}
-						</Link>
-						{item.cookMinutes != null && (
-							<span className="whitespace-nowrap text-xs tabular-nums text-muted">
-								{item.cookMinutes} min
-							</span>
-						)}
-					</li>
-				))}
-			</ul>
+			<PlanItems planId={plan.id} items={plan.items} />
 
 			<Link
 				href={`/plan/${plan.id}/shopping-list`}

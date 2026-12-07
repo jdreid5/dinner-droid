@@ -2,7 +2,7 @@
 
 import { Fragment, useState, useEffect, useRef, useSyncExternalStore, useCallback, useMemo } from "react";
 import Link from "next/link";
-import type { ProductChoice, ShoppingListItem } from "@/app/types/recipe";
+import type { PlanItemSummary, ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 import {
 	ApiError,
 	clearProductChoice,
@@ -25,6 +25,16 @@ import {
 	type RetailerSlug,
 } from "@/lib/retailer";
 import { groupShoppingList } from "@/lib/aisles";
+import {
+	MAX_OVERALL_PORTIONS,
+	MIN_OVERALL_PORTIONS,
+	getOverallPortionsServerSnapshot,
+	readOverallPortions,
+	subscribeOverallPortions,
+	writeOverallPortions,
+} from "@/lib/portions";
+import RecipePortionControl from "@/app/plan/RecipePortionControl";
+import { usePlanItemPortions } from "@/app/plan/usePlanItemPortions";
 import {
 	buildPlainTextList,
 	calculateProgress,
@@ -52,9 +62,10 @@ import {
 import GuidedShopping from "./GuidedShopping";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
-const MIN_PORTIONS = 1;
-const MAX_PORTIONS = 10;
+const MIN_PORTIONS = MIN_OVERALL_PORTIONS;
+const MAX_PORTIONS = MAX_OVERALL_PORTIONS;
 const MAX_PRODUCT_URL_LENGTH = 500;
+const EMPTY_PLAN_ITEMS: PlanItemSummary[] = [];
 const MAX_PRODUCT_LABEL_LENGTH = 120;
 
 const PRODUCT_URL_PLACEHOLDERS: Record<RetailerSlug, string> = {
@@ -175,12 +186,31 @@ function narrowServerSnapshot() {
 	return false;
 }
 
-export default function ShoppingList({ planId }: { planId: number }) {
+export default function ShoppingList({
+	planId,
+	planItems,
+}: {
+	planId: number;
+	planItems?: PlanItemSummary[];
+}) {
 	const auth = useOptionalAuth();
-	const [portions, setPortions] = useState(2);
+	const portions = useSyncExternalStore(
+		subscribeOverallPortions,
+		readOverallPortions,
+		getOverallPortionsServerSnapshot,
+	);
+	const recipes = planItems ?? EMPTY_PLAN_ITEMS;
 	const [items, setItems] = useState<ShoppingListItem[]>([]);
 	const [loading, setLoading] = useState(true);
 	const [error, setError] = useState<string | null>(null);
+	const [listRevision, setListRevision] = useState(0);
+	const refreshAfterPortionSave = useCallback(() => {
+		setError(null);
+		setListRevision((revision) => revision + 1);
+	}, []);
+	const recipePortions = usePlanItemPortions(planId, recipes, {
+		onSaved: refreshAfterPortionSave,
+	});
 	const [viewMode, setViewMode] = useState<ViewMode>("default");
 	const [hidePantry, setHidePantry] = useState(false);
 	const [shopLayoutChoice, setShopLayoutChoice] = useState<ShopLayout | null>(null);
@@ -261,7 +291,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		return () => {
 			cancelled = true;
 		};
-	}, [planId, portions]);
+	}, [planId, portions, listRevision]);
 
 	const authUserId = auth?.user?.id ?? null;
 
@@ -344,7 +374,7 @@ export default function ShoppingList({ planId }: { planId: number }) {
 		if (clamped !== portions) {
 			setLoading(true);
 			setError(null);
-			setPortions(clamped);
+			writeOverallPortions(clamped);
 		}
 	};
 
@@ -900,6 +930,50 @@ export default function ShoppingList({ planId }: { planId: number }) {
 					</div>
 				)}
 			</div>
+
+			{recipes.length > 0 && (
+				<section aria-labelledby="recipe-portions-heading" className="mb-6">
+					<h2 id="recipe-portions-heading" className="text-sm font-medium text-ink">
+						Recipe portions
+					</h2>
+					<p className="mb-3 mt-1 text-sm text-muted">
+						Each recipe follows the overall portion count unless you choose its own.
+					</p>
+					<ul className="flex flex-col gap-2">
+						{recipes.map((item) => {
+							const itemPortions = recipePortions.portionsFor(item.recipeId);
+							const override = itemPortions !== null;
+							return (
+								<li
+									key={item.recipeId}
+									data-portion-override={override ? "true" : "false"}
+									className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-md border px-3 py-2 ${
+										override ? "border-accent bg-accent/5" : "border-border bg-surface"
+									}`}
+								>
+									<span className="min-w-0 flex-1 text-sm font-medium text-ink">
+										{item.title}
+									</span>
+									{item.servings != null && item.servings > 0 && (
+										<span className="whitespace-nowrap text-xs text-muted">
+											Serves {item.servings}
+										</span>
+									)}
+									<RecipePortionControl
+										planId={planId}
+										recipeId={item.recipeId}
+										recipeTitle={item.title}
+										portions={itemPortions}
+										busy={recipePortions.savingFor(item.recipeId)}
+										error={recipePortions.errorFor(item.recipeId)}
+										onChange={(next) => recipePortions.setPortions(item.recipeId, next)}
+									/>
+								</li>
+							);
+						})}
+					</ul>
+				</section>
+			)}
 
 			{loading && (
 				<p className="py-4 text-sm text-muted">Loading...</p>

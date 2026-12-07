@@ -2,10 +2,12 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
 	ApiError,
 	clearProductChoice,
+	createPlan,
 	getProductChoices,
 	getShoppingList,
 	getUserFacingErrorMessage,
 	signup,
+	updatePlanItemPortions,
 	upsertProductChoice,
 } from "./api";
 
@@ -242,6 +244,93 @@ describe("product choice and shopping list API helpers", () => {
 
 		await expect(clearProductChoice(10, "tesco")).rejects.toMatchObject({
 			status: 401,
+		});
+	});
+});
+
+describe("plan portion API helpers", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("omits portions when creating a plan without them", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ id: 1, items: [] }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+
+		await createPlan([3, 4], "Friday");
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/plans",
+			expect.objectContaining({
+				method: "POST",
+				credentials: "same-origin",
+				body: JSON.stringify({ recipeIds: [3, 4], notes: "Friday" }),
+			}),
+		);
+	});
+
+	it("sends a portions array aligned with recipe ids, including null", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ id: 2, items: [] }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+
+		await createPlan([3, 4, 5], undefined, [4, null, 20]);
+
+		const [, init] = fetchSpy.mock.calls[0] ?? [];
+		expect(JSON.parse(String(init?.body))).toEqual({
+			recipeIds: [3, 4, 5],
+			portions: [4, null, 20],
+		});
+	});
+
+	it("patches one plan item and keeps null in the JSON body", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({
+					recipeId: 11,
+					title: "Stew",
+					imageUrl: null,
+					cookMinutes: 20,
+					dayIndex: 0,
+					portions: null,
+					servings: 4,
+				}),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		const saved = await updatePlanItemPortions(8, 11, null);
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/plans/8/items/11",
+			expect.objectContaining({
+				method: "PATCH",
+				credentials: "same-origin",
+				body: JSON.stringify({ portions: null }),
+			}),
+		);
+		expect(saved.portions).toBeNull();
+	});
+
+	it("surfaces a 400 when the portions value is rejected", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ error: "portions must be an integer from 1 to 20, or null" }),
+				{ status: 400, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		await expect(updatePlanItemPortions(8, 11, 6)).rejects.toMatchObject({
+			name: "ApiError",
+			status: 400,
+			message: "portions must be an integer from 1 to 20, or null",
 		});
 	});
 });
