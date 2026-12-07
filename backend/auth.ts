@@ -78,43 +78,76 @@ export function clearSessionCookie(res: Response): void {
 	});
 }
 
+type ResolvedAuth =
+	| { status: "missing" }
+	| { status: "invalid" }
+	| {
+			status: "ok";
+			auth: NonNullable<Request["auth"]>;
+	  };
+
+async function resolveRequestAuth(
+	prisma: PrismaClient,
+	req: Request,
+): Promise<ResolvedAuth> {
+	const token: string | undefined = req.cookies?.[COOKIE_NAME];
+	if (!token) return { status: "missing" };
+
+	const tokenHash = sha256(token);
+	const session = await prisma.session.findUnique({
+		where: { tokenHash },
+		include: {
+			user: { select: { id: true, email: true, name: true } },
+		},
+	});
+
+	if (!session || session.expiresAt < new Date() || session.revokedAt !== null) {
+		return { status: "invalid" };
+	}
+
+	await prisma.session.update({
+		where: { id: session.id },
+		data: { lastUsedAt: new Date() },
+	});
+
+	return {
+		status: "ok",
+		auth: {
+			user: session.user,
+			session: { id: session.id },
+		},
+	};
+}
+
 export function createAuthMiddleware(prisma: PrismaClient) {
 	return async (req: Request, res: Response, next: NextFunction) => {
-		const token: string | undefined = req.cookies?.[COOKIE_NAME];
+		const result = await resolveRequestAuth(prisma, req);
 
-		if (!token) {
+		if (result.status === "missing") {
 			res.status(401).json({ error: "Authentication required" });
 			return;
 		}
-
-		const tokenHash = sha256(token);
-
-		const session = await prisma.session.findUnique({
-			where: { tokenHash },
-			include: {
-				user: { select: { id: true, email: true, name: true } },
-			},
-		});
-
-		if (
-			!session ||
-			session.expiresAt < new Date() ||
-			session.revokedAt !== null
-		) {
+		if (result.status === "invalid") {
 			res.status(401).json({ error: "Session expired or invalid" });
 			return;
 		}
 
-		await prisma.session.update({
-			where: { id: session.id },
-			data: { lastUsedAt: new Date() },
-		});
+		req.auth = result.auth;
+		next();
+	};
+}
 
-		req.auth = {
-			user: session.user,
-			session: { id: session.id },
-		};
-
+/**
+ * Attaches req.auth when the session cookie is valid.
+ * Missing or unusable cookies continue as signed-out instead of rejecting the request,
+ * so public recipe routes can apply visibility without requiring login.
+ */
+export function createOptionalAuthMiddleware(prisma: PrismaClient) {
+	return async (req: Request, _res: Response, next: NextFunction) => {
+		const result = await resolveRequestAuth(prisma, req);
+		if (result.status === "ok") {
+			req.auth = result.auth;
+		}
 		next();
 	};
 }

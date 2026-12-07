@@ -304,6 +304,7 @@ describe("HTTP endpoints and CORS", () => {
 					portions: item.portions ?? null,
 					recipe: {
 						id: item.recipeId,
+						ownerId: null,
 						title: `Recipe ${item.recipeId}`,
 						imageUrl: null,
 						cookMinutes: 20,
@@ -312,11 +313,16 @@ describe("HTTP endpoints and CORS", () => {
 				}),
 			),
 		}));
+		const recipeFindMany = vi.fn().mockImplementation(async (args: { where?: { id?: { in?: number[] } } }) => {
+			const ids = args.where?.id?.in ?? [];
+			return ids.map((id) => ({ id }));
+		});
 
 		const prisma = {
 			$queryRaw: queryRaw,
 			session: { findUnique: sessionFindUnique, update: sessionUpdate },
 			plan: { create: planCreate },
+			recipe: { findMany: recipeFindMany },
 		} as unknown as PrismaClient;
 
 		return { prisma, queryRaw, planCreate };
@@ -333,6 +339,7 @@ describe("HTTP endpoints and CORS", () => {
 			env: options?.env ?? {
 				NODE_ENV: "production",
 				FRONTEND_ORIGIN: "https://dinnerdroid.vercel.app",
+				BUILTIN_RECIPE_ALLOWLIST: "test@example.com",
 			},
 			searchRecipesFn,
 		});

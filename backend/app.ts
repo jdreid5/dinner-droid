@@ -14,7 +14,17 @@ import {
 	setSessionCookie,
 	clearSessionCookie,
 	createAuthMiddleware,
+	createOptionalAuthMiddleware,
 } from "./auth";
+import {
+	canViewRecipe,
+	findRandomVisibleRecipes,
+	isRecipeOwner,
+	readBuiltinRecipeAllowlist,
+	visibleRecipeWhere,
+	warnIfBuiltinRecipeAllowlistClosed,
+	type RecipeViewer,
+} from "./lib/recipeVisibility";
 import { indexRecipeSafe } from "./search/indexRecipe";
 import { searchRecipes } from "./search/searchRecipes";
 import { createImportRouter } from "./import";
@@ -548,6 +558,7 @@ function parseRouteId(raw: unknown): number | null {
 
 const planItemRecipeSelect = {
 	id: true,
+	ownerId: true,
 	title: true,
 	imageUrl: true,
 	cookMinutes: true,
@@ -559,6 +570,7 @@ type PlanItemJsonSource = {
 	dayIndex: number | null;
 	portions: number | null;
 	recipe: {
+		ownerId: number | null;
 		title: string;
 		imageUrl: string | null;
 		cookMinutes: number | null;
@@ -578,19 +590,25 @@ function serializePlanItem(item: PlanItemJsonSource) {
 	};
 }
 
-function serializePlan(plan: {
-	id: number;
-	startsOn: Date;
-	notes: string | null;
-	createdAt: Date;
-	items: PlanItemJsonSource[];
-}) {
+function serializePlan(
+	plan: {
+		id: number;
+		startsOn: Date;
+		notes: string | null;
+		createdAt: Date;
+		items: PlanItemJsonSource[];
+	},
+	viewer: RecipeViewer | null,
+	allowlist: ReadonlySet<string>,
+) {
 	return {
 		id: plan.id,
 		startsOn: plan.startsOn.toISOString(),
 		notes: plan.notes,
 		createdAt: plan.createdAt.toISOString(),
-		items: plan.items.map(serializePlanItem),
+		items: plan.items
+			.filter((item) => canViewRecipe(viewer, item.recipe, allowlist))
+			.map(serializePlanItem),
 	};
 }
 
@@ -614,7 +632,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
 	const prisma = options.prisma ?? createPrismaClient();
 	const search = options.searchRecipesFn ?? searchRecipes;
 	const app = express();
+	const builtinRecipeAllowlist = readBuiltinRecipeAllowlist(env);
+	warnIfBuiltinRecipeAllowlistClosed(builtinRecipeAllowlist);
 	const authenticate = createAuthMiddleware(prisma);
+	const optionalAuth = createOptionalAuthMiddleware(prisma);
+
+	const recipeViewer = (req: Request): RecipeViewer | null => req.auth?.user ?? null;
 
 	const proxySharedSecret =
 		options.proxySharedSecret !== undefined
@@ -666,13 +689,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
 	});
 
 	// ----- Routes -----
-	app.get("/api/recipes", async (req: Request, res: Response) => {
+	app.get("/api/recipes", optionalAuth, async (req: Request, res: Response) => {
 		try {
 			const limit = parseRecipeLimit(req.query.limit);
-
-			const randomRecipes = await prisma.$queryRaw<
-				{ id: number; title: string; imageUrl: string | null; cookMinutes: number | null }[]
-			>`SELECT id, title, imageUrl, cookMinutes FROM Recipe ORDER BY RANDOM() LIMIT ${limit}`;
+			const randomRecipes = await findRandomVisibleRecipes(
+				prisma,
+				limit,
+				recipeViewer(req),
+				builtinRecipeAllowlist,
+			);
 
 			return res.json(randomRecipes);
 		} catch (err: unknown) {
@@ -680,20 +705,23 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		}
 	});
 
-	app.get("/api/searched-recipes", async (req: Request, res: Response) => {
+	app.get("/api/searched-recipes", optionalAuth, async (req: Request, res: Response) => {
 		try {
 			const searchTerm = parseSearchTerm(req.query.searchTerm);
 			if (!searchTerm) {
 				return res.json([]);
 			}
-			const results = await search(prisma, searchTerm, { limit: 100 });
+			const results = await search(prisma, searchTerm, {
+				limit: 100,
+				where: visibleRecipeWhere(recipeViewer(req), builtinRecipeAllowlist),
+			});
 			return res.json(results);
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/searched-recipes", true);
 		}
 	});
 
-	app.get("/api/recipes/:id", async (req: Request, res: Response) => {
+	app.get("/api/recipes/:id", optionalAuth, async (req: Request, res: Response) => {
 		try {
 			const id = Number(req.params.id);
 			if (isNaN(id)) {
@@ -709,12 +737,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				},
 			});
 
-			if (!recipe) {
+			const viewer = recipeViewer(req);
+			if (!recipe || !canViewRecipe(viewer, recipe, builtinRecipeAllowlist)) {
 				return res.status(404).json({ error: "Recipe not found" });
 			}
 
 			return res.json({
 				id: recipe.id,
+				isOwner: isRecipeOwner(viewer, recipe),
 				title: recipe.title,
 				sourceUrl: recipe.sourceUrl,
 				imageUrl: recipe.imageUrl,
@@ -753,7 +783,9 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				include: planWithItemsInclude,
 			});
 
-			return res.json(plans.map(serializePlan));
+			return res.json(
+				plans.map((plan) => serializePlan(plan, recipeViewer(req), builtinRecipeAllowlist)),
+			);
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans", true);
 		}
@@ -780,7 +812,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			return res.json(serializePlan(plan));
+			return res.json(serializePlan(plan, recipeViewer(req), builtinRecipeAllowlist));
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans/:id", true);
 		}
@@ -794,6 +826,18 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			}
 
 			const { recipeIds, startsOn, notes, portions } = validated;
+			const viewer = recipeViewer(req);
+
+			const visibleRecipes = await prisma.recipe.findMany({
+				where: {
+					id: { in: recipeIds },
+					AND: [visibleRecipeWhere(viewer, builtinRecipeAllowlist)],
+				},
+				select: { id: true },
+			});
+			if (visibleRecipes.length !== recipeIds.length) {
+				return res.status(400).json({ error: "One or more recipeIds do not exist" });
+			}
 
 			const plan = await prisma.plan.create({
 				data: {
@@ -811,7 +855,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				include: planWithItemsInclude,
 			});
 
-			return res.json(serializePlan(plan));
+			return res.json(serializePlan(plan, viewer, builtinRecipeAllowlist));
 		} catch (err: unknown) {
 			const code =
 				typeof err === "object" && err !== null && "code" in err
@@ -860,9 +904,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 			const existing = await prisma.planItem.findUnique({
 				where: { planId_recipeId: { planId: id, recipeId } },
-				select: { planId: true },
+				select: { planId: true, recipe: { select: { ownerId: true } } },
 			});
-			if (!existing) {
+			if (
+				!existing ||
+				!canViewRecipe(recipeViewer(req), existing.recipe, builtinRecipeAllowlist)
+			) {
 				return res.status(404).json({ error: "Plan item not found" });
 			}
 
@@ -946,7 +993,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			return res.json({ items: aggregateShoppingList(plan.items, planWidePortions) });
+			const visibleItems = plan.items.filter((item) =>
+				canViewRecipe(recipeViewer(req), item.recipe, builtinRecipeAllowlist),
+			);
+			return res.json({ items: aggregateShoppingList(visibleItems, planWidePortions) });
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans/:id/shopping-list", true);
 		}
@@ -960,19 +1010,29 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				orderBy: { createdAt: "desc" },
 				include: {
 					recipe: {
-						select: { id: true, title: true, imageUrl: true, cookMinutes: true },
+						select: {
+							id: true,
+							ownerId: true,
+							title: true,
+							imageUrl: true,
+							cookMinutes: true,
+						},
 					},
 				},
 			});
 
 			return res.json(
-				favourites.map((fav) => ({
-					id: fav.recipe.id,
-					title: fav.recipe.title,
-					imageUrl: fav.recipe.imageUrl,
-					cookMinutes: fav.recipe.cookMinutes,
-					favouritedAt: fav.createdAt.toISOString(),
-				})),
+				favourites
+					.filter((fav) =>
+						canViewRecipe(recipeViewer(req), fav.recipe, builtinRecipeAllowlist),
+					)
+					.map((fav) => ({
+						id: fav.recipe.id,
+						title: fav.recipe.title,
+						imageUrl: fav.recipe.imageUrl,
+						cookMinutes: fav.recipe.cookMinutes,
+						favouritedAt: fav.createdAt.toISOString(),
+					})),
 			);
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/favourites", true);
@@ -985,6 +1045,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 			if (isNaN(recipeId)) {
 				return res.status(400).json({ error: "Invalid recipe ID" });
+			}
+
+			const recipe = await prisma.recipe.findUnique({
+				where: { id: recipeId },
+				select: { ownerId: true },
+			});
+			if (!recipe || !canViewRecipe(recipeViewer(req), recipe, builtinRecipeAllowlist)) {
+				return res.json({ favourited: false });
 			}
 
 			const favourite = await prisma.favourite.findUnique({
@@ -1010,8 +1078,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(400).json({ error: "recipeId is required (number)" });
 			}
 
-			const recipe = await prisma.recipe.findUnique({ where: { id: recipeId } });
-			if (!recipe) {
+			const recipe = await prisma.recipe.findUnique({
+				where: { id: recipeId },
+				select: { id: true, ownerId: true },
+			});
+			if (!recipe || !canViewRecipe(recipeViewer(req), recipe, builtinRecipeAllowlist)) {
 				return res.status(404).json({ error: "Recipe not found" });
 			}
 

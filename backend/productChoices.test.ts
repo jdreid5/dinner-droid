@@ -11,6 +11,10 @@ import { COOKIE_NAME, hashPassword } from "./auth";
 import { getAllRetailers } from "./lib/retailerUrlBuilder";
 import { seedRetailers } from "./lib/seedRetailers";
 
+const PRODUCT_CHOICE_TEST_ENV = {
+	BUILTIN_RECIPE_ALLOWLIST: "user1@example.com,user2@example.com",
+};
+
 const BACKEND_DIR = path.resolve(__dirname);
 
 describe("Product choices, retailer seeding, and shopping list ingredientId (SQLite integration)", () => {
@@ -90,7 +94,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 		planAId = planA.id;
 
 		// Authenticate both users via /api/auth/login to obtain real session cookies
-		const app = createApp({ prisma, trustProxy: false });
+		const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 		const loginA = await request(app)
 			.post("/api/auth/login")
 			.send({ email: "user1@example.com", password: "correct-password-123" });
@@ -150,7 +154,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 
 	describe("shopping list ingredientId", () => {
 		it("returns ingredientId alongside name, qty, unit, and isPantry", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 			const res = await request(app)
 				.get(`/api/plans/${planAId}/shopping-list?portions=4`)
 				.set("Cookie", cookieA);
@@ -186,7 +190,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 
 	describe("authentication (401)", () => {
 		it("returns 401 for unauthenticated requests to all product-choice endpoints", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 
 			const getAll = await request(app).get("/api/product-choices");
 			expect(getAll.status).toBe(401);
@@ -214,7 +218,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 
 	describe("upsert, retrieval, clearing, and cross-user isolation", () => {
 		it("creates, retrieves, updates (upserts against unique constraint), and clears a product choice", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 
 			// 1. Initial create
 			const created = await request(app)
@@ -325,7 +329,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 		});
 
 		it("enforces strict cross-user isolation for reads, writes, labels, and deletes", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 
 			// User A pins a Tesco product with a private label
 			const userAPut = await request(app)
@@ -392,7 +396,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 
 	describe("ON DELETE SET NULL behaviour", () => {
 		it("sets retailerProductId to NULL when the RetailerProduct row is deleted and falls back cleanly in API reads", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 
 			const created = await request(app)
 				.put("/api/product-choices")
@@ -434,7 +438,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 
 	describe("validation, rate limiting, and generic 500 handling", () => {
 		it("returns 400 for invalid URLs, wrong hosts, http URLs, bad params, and 404 for unknown ingredient", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 
 			const wrongHost = await request(app)
 				.put("/api/product-choices")
@@ -522,6 +526,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 			const app = createApp({
 				prisma,
 				trustProxy: false,
+				env: PRODUCT_CHOICE_TEST_ENV,
 				productChoiceRateLimit: { max: 2, windowMs: 60_000 },
 			});
 
@@ -560,7 +565,7 @@ describe("Product choices, retailer seeding, and shopping list ingredientId (SQL
 				.mockRejectedValueOnce(new Error("SQLITE_CORRUPT: secret internal path /data/dev.db"));
 
 			try {
-				const app = createApp({ prisma, trustProxy: false });
+				const app = createApp({ prisma, trustProxy: false, env: PRODUCT_CHOICE_TEST_ENV });
 				const res = await request(app).get("/api/product-choices").set("Cookie", cookieA);
 
 				expect(res.status).toBe(500);

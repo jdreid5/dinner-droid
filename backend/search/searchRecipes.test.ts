@@ -104,6 +104,31 @@ describe("searchRecipes", () => {
 		});
 	});
 
+	it("applies a visibility filter when loading cards from the database", async () => {
+		const carbonara: RecipeRow = {
+			id: 2,
+			title: "Carbonara",
+			imageUrl: null,
+			cookMinutes: 20,
+		};
+		const search = vi.fn().mockResolvedValue({
+			hits: [
+				{ document: { id: "7", title: "Hidden", ingredients: [] } },
+				{ document: { id: "2", title: "Carbonara", ingredients: ["pasta"] } },
+			],
+		});
+		installSearchClient(search);
+		const { prisma, findMany } = createPrisma([carbonara]);
+		const where = { ownerId: 4 };
+
+		await expect(searchRecipes(prisma, "dinner", { where })).resolves.toEqual([carbonara]);
+
+		expect(findMany).toHaveBeenCalledWith({
+			where: { AND: [{ id: { in: [7, 2] } }, where] },
+			select: { id: true, title: true, imageUrl: true, cookMinutes: true },
+		});
+	});
+
 	it("does not query the database when every hit id is invalid", async () => {
 		const search = vi.fn().mockResolvedValue({
 			hits: [{ document: { id: "abc", title: "Mystery", ingredients: [] } }],
