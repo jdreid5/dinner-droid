@@ -362,6 +362,19 @@ export async function login(
 	return res.json();
 }
 
+export async function deleteAccount(): Promise<{ ok: boolean }> {
+	const res = await fetch("/api/account", {
+		method: "DELETE",
+		headers: { "Content-Type": "application/json" },
+		credentials: "same-origin",
+		body: JSON.stringify({ confirm: "DELETE" }),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to delete account");
+	}
+	return res.json();
+}
+
 export async function logout(): Promise<{ ok: boolean }> {
 	const res = await fetch("/api/auth/logout", { method: "POST" });
 	if (!res.ok) {

@@ -8,6 +8,7 @@ import {
 	useState,
 } from "react";
 import type { Recipe } from "@/app/types/recipe";
+import { PLAN_DRAFT_STORAGE_KEY } from "@/lib/planDraftStorage";
 import { normalizePlanItemPortions } from "@/lib/portions";
 
 export type PlanDraftRecipe = Pick<
@@ -35,8 +36,6 @@ type PlanDraftContextValue = {
 	clearDraft: () => void;
 };
 
-const STORAGE_KEY = "dd_plan_draft";
-
 const PlanDraftContext = createContext<PlanDraftContextValue | null>(null);
 
 const EMPTY_DRAFT: PlanDraft = {
@@ -54,7 +53,7 @@ function isPlanDraftRecipe(value: unknown): value is PlanDraftRecipe {
 function readStoredDraft(): PlanDraft {
 	if (typeof window === "undefined") return EMPTY_DRAFT;
 	try {
-		const raw = window.localStorage.getItem(STORAGE_KEY);
+		const raw = window.localStorage.getItem(PLAN_DRAFT_STORAGE_KEY);
 		if (!raw) return EMPTY_DRAFT;
 		const parsed = JSON.parse(raw) as unknown;
 		if (!parsed || typeof parsed !== "object") return EMPTY_DRAFT;
@@ -83,10 +82,10 @@ function readStoredDraft(): PlanDraft {
 function persistDraft(draft: PlanDraft) {
 	if (typeof window === "undefined") return;
 	if (draft.recipes.length === 0 && !draft.notes.trim()) {
-		window.localStorage.removeItem(STORAGE_KEY);
+		window.localStorage.removeItem(PLAN_DRAFT_STORAGE_KEY);
 		return;
 	}
-	window.localStorage.setItem(STORAGE_KEY, JSON.stringify(draft));
+	window.localStorage.setItem(PLAN_DRAFT_STORAGE_KEY, JSON.stringify(draft));
 }
 
 function normalizeRecipe(recipe: PlanDraftRecipe): PlanDraftRecipe {
@@ -179,7 +178,7 @@ export function PlanDraftProvider({ children }: { children: React.ReactNode }) {
 	const clearDraft = useCallback(() => {
 		setDraft(EMPTY_DRAFT);
 		if (typeof window !== "undefined") {
-			window.localStorage.removeItem(STORAGE_KEY);
+			window.localStorage.removeItem(PLAN_DRAFT_STORAGE_KEY);
 		}
 	}, []);
 

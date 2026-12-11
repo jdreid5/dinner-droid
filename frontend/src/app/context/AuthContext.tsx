@@ -16,6 +16,8 @@ type AuthContextValue = {
 	login: (email: string, password: string) => Promise<void>;
 	signup: (email: string, password: string, name?: string) => Promise<{ ok: boolean; message: string }>;
 	logout: () => Promise<void>;
+	/** Drops the in-memory user after the server has already ended the session. */
+	clearLocalUser: () => void;
 };
 
 const AuthContext = createContext<AuthContextValue | null>(null);
@@ -49,8 +51,12 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 		setUser(null);
 	}, []);
 
+	const clearLocalUser = useCallback(() => {
+		setUser(null);
+	}, []);
+
 	return (
-		<AuthContext value={{ user, loading, login, signup, logout }}>
+		<AuthContext value={{ user, loading, login, signup, logout, clearLocalUser }}>
 			{children}
 		</AuthContext>
 	);

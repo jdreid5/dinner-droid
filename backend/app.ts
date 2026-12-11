@@ -25,7 +25,15 @@ import {
 	warnIfBuiltinRecipeAllowlistClosed,
 	type RecipeViewer,
 } from "./lib/recipeVisibility";
-import { indexRecipeSafe } from "./search/indexRecipe";
+import { indexRecipeSafe, removeRecipesFromSearchIndex } from "./search/indexRecipe";
+import {
+	deleteUserAccount,
+	parseAccountDeletionConfirmation,
+} from "./lib/deleteUserAccount";
+import {
+	deleteUserPhotoFiles,
+	type UserPhotoFileRef,
+} from "./lib/deleteUserPhotos";
 import { searchRecipes } from "./search/searchRecipes";
 import { createImportRouter } from "./import";
 import { isValidRetailerSlug, type RetailerSlug } from "./lib/retailerUrlBuilder";
@@ -69,6 +77,13 @@ export type ProductChoiceRateLimitOptions = {
 	max?: number;
 };
 
+export type AccountDeletionOptions = {
+	/** Test seam. Runs inside the deletion transaction, after owned rows are removed and before commit. */
+	beforeCommit?: () => Promise<void> | void;
+	deleteUserPhotoFiles?: (files: UserPhotoFileRef[]) => Promise<void>;
+	removeRecipesFromSearch?: (recipeIds: number[]) => Promise<void>;
+};
+
 export type CreateAppOptions = {
 	prisma?: PrismaClient;
 	env?: NodeJS.ProcessEnv;
@@ -78,6 +93,7 @@ export type CreateAppOptions = {
 	proxySharedSecret?: string | null;
 	authRateLimit?: AuthRateLimitOptions;
 	productChoiceRateLimit?: ProductChoiceRateLimitOptions;
+	accountDeletion?: AccountDeletionOptions;
 };
 
 export function resolveFrontendOrigin(env: NodeJS.ProcessEnv = process.env): string {
@@ -1515,6 +1531,46 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.get("/api/auth/me", authenticate, async (req: Request, res: Response) => {
 		return res.json({ user: req.auth!.user });
+	});
+
+	app.delete("/api/account", authenticate, async (req: Request, res: Response) => {
+		try {
+			const confirmation = parseAccountDeletionConfirmation(req.body);
+			if (!confirmation.ok) {
+				return res.status(400).json({ error: confirmation.error });
+			}
+
+			const deletion = options.accountDeletion;
+			const result = await deleteUserAccount(
+				prisma,
+				req.auth!.user.id,
+				deletion?.beforeCommit ? { beforeCommit: deletion.beforeCommit } : {},
+			);
+
+			clearSessionCookie(res);
+
+			// Photo files and search documents are removed only after the
+			// transaction commits. A failure here cannot put the account back.
+			try {
+				await (deletion?.deleteUserPhotoFiles ?? deleteUserPhotoFiles)(result.photoFiles);
+			} catch (photoErr: unknown) {
+				console.error("[DELETE /api/account] Failed to delete photo files", photoErr);
+			}
+			try {
+				await (deletion?.removeRecipesFromSearch ?? removeRecipesFromSearchIndex)(
+					result.recipeIds,
+				);
+			} catch (searchErr: unknown) {
+				console.error(
+					"[DELETE /api/account] Failed to remove recipes from search",
+					searchErr,
+				);
+			}
+
+			return res.json({ ok: true });
+		} catch (err: unknown) {
+			return sendServerError(res, err, "DELETE /api/account");
+		}
 	});
 
 	// Catch-all error handler so middleware errors (e.g. malformed JSON or async

@@ -3,6 +3,7 @@ import {
 	ApiError,
 	clearProductChoice,
 	createPlan,
+	deleteAccount,
 	getProductChoices,
 	getShoppingList,
 	getUserFacingErrorMessage,
@@ -113,6 +114,73 @@ describe("signup", () => {
 		await expect(signup("cook@example.com", "password123")).rejects.toThrow(
 			"Too many signup attempts. Please try again later.",
 		);
+	});
+});
+
+describe("deleteAccount", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("sends DELETE with an explicit confirmation", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ ok: true }), {
+				status: 200,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+
+		await expect(deleteAccount()).resolves.toEqual({ ok: true });
+		expect(fetchSpy).toHaveBeenCalledWith("/api/account", {
+			method: "DELETE",
+			headers: { "Content-Type": "application/json" },
+			credentials: "same-origin",
+			body: JSON.stringify({ confirm: "DELETE" }),
+		});
+	});
+
+	it("surfaces the confirmation error from a 400 response", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(
+				JSON.stringify({ error: "Account deletion requires confirm set to DELETE" }),
+				{ status: 400, headers: { "Content-Type": "application/json" } },
+			),
+		);
+
+		await expect(deleteAccount()).rejects.toMatchObject({
+			name: "ApiError",
+			status: 400,
+			message: "Account deletion requires confirm set to DELETE",
+		});
+	});
+
+	it("uses a generic message for a 500 response", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ error: "Internal server error" }), {
+				status: 500,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+
+		await expect(deleteAccount()).rejects.toMatchObject({
+			name: "ApiError",
+			status: 500,
+			message: "Something went wrong on our end. Please try again later.",
+		});
+	});
+
+	it("asks the user to log in on 401", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ error: "Authentication required" }), {
+				status: 401,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+
+		await expect(deleteAccount()).rejects.toMatchObject({
+			status: 401,
+			message: "Please log in to continue.",
+		});
 	});
 });
 
