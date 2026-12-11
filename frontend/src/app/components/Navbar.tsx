@@ -122,6 +122,9 @@ export default function Navbar() {
 								<span className="text-sm text-muted">
 									{user.name ?? user.email}
 								</span>
+								<Link href="/account" className={linkClasses}>
+									Account
+								</Link>
 								<button
 									onClick={handleLogout}
 									className={cn(linkClasses, "cursor-pointer")}
@@ -250,6 +253,12 @@ export default function Navbar() {
 										<span className="px-2 text-sm text-muted">
 											{user.name ?? user.email}
 										</span>
+										<Link
+											href="/account"
+											className="rounded-md px-2 py-2 text-base font-medium text-ink transition-colors hover:bg-background"
+										>
+											Account
+										</Link>
 										<Button
 											variant="outline"
 											onClick={handleLogout}

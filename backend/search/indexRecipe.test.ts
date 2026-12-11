@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PrismaClient } from "../generated/prisma/client";
-import { indexRecipe, indexRecipeSafe } from "./indexRecipe";
+import { indexRecipe, indexRecipeSafe, removeRecipesFromSearchIndex } from "./indexRecipe";
 import { ensureRecipeCollection, RECIPE_COLLECTION } from "./recipeCollection";
 import { getTypesenseAdminClient } from "./typesenseClient";
 
@@ -120,5 +120,57 @@ describe("indexRecipeSafe", () => {
 
 		expect(upsert).toHaveBeenCalledOnce();
 		expect(errorSpy).not.toHaveBeenCalled();
+	});
+});
+
+describe("removeRecipesFromSearchIndex", () => {
+	beforeEach(() => {
+		vi.clearAllMocks();
+	});
+
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	function installDeleteClient(del: ReturnType<typeof vi.fn>) {
+		const documents = vi.fn().mockReturnValue({ delete: del });
+		const collections = vi.fn().mockReturnValue({ documents });
+		vi.mocked(getTypesenseAdminClient).mockReturnValue({
+			collections,
+		} as unknown as ReturnType<typeof getTypesenseAdminClient>);
+		return { collections, documents };
+	}
+
+	it("does nothing when there are no recipe ids", async () => {
+		const del = vi.fn();
+		installDeleteClient(del);
+
+		await removeRecipesFromSearchIndex([]);
+
+		expect(getTypesenseAdminClient).not.toHaveBeenCalled();
+		expect(del).not.toHaveBeenCalled();
+	});
+
+	it("deletes each recipe document by id", async () => {
+		const del = vi.fn().mockResolvedValue({ id: "1" });
+		const { collections, documents } = installDeleteClient(del);
+
+		await removeRecipesFromSearchIndex([8, 3]);
+
+		expect(collections).toHaveBeenCalledWith(RECIPE_COLLECTION);
+		expect(documents).toHaveBeenCalledWith("8");
+		expect(documents).toHaveBeenCalledWith("3");
+		expect(del).toHaveBeenCalledTimes(2);
+	});
+
+	it("ignores a missing document and still rejects other failures", async () => {
+		const del = vi
+			.fn()
+			.mockRejectedValueOnce({ httpStatus: 404 })
+			.mockRejectedValueOnce(new Error("typesense down"));
+		installDeleteClient(del);
+
+		await expect(removeRecipesFromSearchIndex([1, 2])).rejects.toThrow("typesense down");
+		expect(del).toHaveBeenCalledTimes(2);
 	});
 });

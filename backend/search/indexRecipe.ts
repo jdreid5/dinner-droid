@@ -30,3 +30,24 @@ export async function indexRecipeSafe(
 		console.error(`Failed to index recipe ${recipeId} in Typesense:`, err);
 	}
 }
+
+/** Removes recipe documents after the owning account has been deleted. A missing document is ignored. */
+export async function removeRecipesFromSearchIndex(recipeIds: number[]): Promise<void> {
+	if (recipeIds.length === 0) return;
+
+	const client = getTypesenseAdminClient();
+	await Promise.all(
+		recipeIds.map(async (recipeId) => {
+			try {
+				await client.collections(RECIPE_COLLECTION).documents(String(recipeId)).delete();
+			} catch (err: unknown) {
+				const httpStatus =
+					typeof err === "object" && err !== null && "httpStatus" in err
+						? (err as { httpStatus?: unknown }).httpStatus
+						: undefined;
+				if (httpStatus === 404) return;
+				throw err;
+			}
+		}),
+	);
+}
