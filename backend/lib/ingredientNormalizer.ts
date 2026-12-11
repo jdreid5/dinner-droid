@@ -6,7 +6,7 @@
  * qualifiers while preserving essential product information.
  */
 
-const PREP_WORDS = new Set([
+export const PREP_WORDS = new Set([
 	// Size/quality descriptors
 	"large", "medium", "small", "whole", "fresh", "frozen", "dried",
 	"ripe", "unripe", "firm", "soft", "good", "quality",
