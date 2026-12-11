@@ -15,6 +15,10 @@ import {
 } from "./app";
 import { COOKIE_NAME, hashPassword } from "./auth";
 
+const PORTION_TEST_ENV = {
+	BUILTIN_RECIPE_ALLOWLIST: "portions-a@example.com,portions-b@example.com",
+};
+
 const require = createRequire(__filename);
 const Database = require("better-sqlite3") as new (filename: string) => {
 	exec: (sql: string) => void;
@@ -451,7 +455,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		soupId = soupRow.id;
 		saladId = saladRow.id;
 
-		const app = createApp({ prisma, trustProxy: false });
+		const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 		const loginA = await request(app)
 			.post("/api/auth/login")
 			.send({ email: "portions-a@example.com", password: "correct-password-123" });
@@ -483,7 +487,7 @@ describe("plan item portions API (SQLite integration)", () => {
 
 	describe("POST /api/plans", () => {
 		it("returns portions and servings, and stores a mix of overrides and nulls", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const res = await request(app)
 				.post("/api/plans")
 				.set("Cookie", cookieA)
@@ -525,7 +529,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("stores null portions when the field is omitted", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const res = await request(app)
 				.post("/api/plans")
 				.set("Cookie", cookieA)
@@ -537,7 +541,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("accepts the boundary values 1 and 20", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const res = await request(app)
 				.post("/api/plans")
 				.set("Cookie", cookieA)
@@ -548,7 +552,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("returns 400 and does not create a plan for invalid portions", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const before = await prisma.plan.count();
 			const payloads = [
 				{ recipeIds: [stewId], portions: [0] },
@@ -592,14 +596,14 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("returns 401 when the request is unauthenticated", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const res = await request(app).patch(`/api/plans/${planId}/items/${stewId}`).send({ portions: 2 });
 			expect(res.status).toBe(401);
 			expect(await storedPortions(planId, stewId)).toBe(5);
 		});
 
 		it("returns 403 for another user's plan and leaves portions unchanged", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const res = await request(app)
 				.patch(`/api/plans/${planId}/items/${stewId}`)
 				.set("Cookie", cookieB)
@@ -609,7 +613,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("returns 404 for a missing plan or a recipe that is not on the plan", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const missingPlan = await request(app)
 				.patch(`/api/plans/999999/items/${stewId}`)
 				.set("Cookie", cookieA)
@@ -625,7 +629,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("returns 400 for invalid ids", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			for (const url of [
 				`/api/plans/abc/items/${stewId}`,
 				`/api/plans/${planId}/items/nope`,
@@ -641,7 +645,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("returns 400 for out-of-range, non-integer, and missing portions without changing the row", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const bodies = [
 				{ portions: 0 },
 				{ portions: -3 },
@@ -675,7 +679,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("sets 1 and 20, and null clears the override", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 
 			const low = await request(app)
 				.patch(`/api/plans/${planId}/items/${stewId}`)
@@ -730,7 +734,7 @@ describe("plan item portions API (SQLite integration)", () => {
 				},
 			});
 
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const res = await request(app)
 				.get(`/api/plans/${plan.id}/shopping-list?portions=4`)
 				.set("Cookie", cookieA);
@@ -771,7 +775,7 @@ describe("plan item portions API (SQLite integration)", () => {
 				},
 			});
 
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const scaled = await request(app)
 				.get(`/api/plans/${plan.id}/shopping-list?portions=4`)
 				.set("Cookie", cookieA);
@@ -802,7 +806,7 @@ describe("plan item portions API (SQLite integration)", () => {
 		});
 
 		it("uses the stored override from create and returns to the plan-wide value after null clears it", async () => {
-			const app = createApp({ prisma, trustProxy: false });
+			const app = createApp({ prisma, trustProxy: false, env: PORTION_TEST_ENV });
 			const created = await request(app)
 				.post("/api/plans")
 				.set("Cookie", cookieA)

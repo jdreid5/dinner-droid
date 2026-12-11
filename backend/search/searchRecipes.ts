@@ -1,4 +1,5 @@
 import type { PrismaClient } from "../generated/prisma/client";
+import type { RecipeVisibilityWhere } from "../lib/recipeVisibility";
 import { RECIPE_COLLECTION } from "./recipeCollection";
 import type { RecipeSearchDocument } from "./recipeDocument";
 import { getTypesenseSearchClient } from "./typesenseClient";
@@ -13,7 +14,7 @@ export type RecipeCard = {
 export async function searchRecipes(
 	prisma: PrismaClient,
 	query: string,
-	options: { limit?: number } = {},
+	options: { limit?: number; where?: RecipeVisibilityWhere } = {},
 ): Promise<RecipeCard[]> {
 	const trimmed = query.trim();
 	if (!trimmed) return [];
@@ -37,8 +38,11 @@ export async function searchRecipes(
 
 	if (ids.length === 0) return [];
 
+	const visibilityWhere = options.where;
 	const recipes = await prisma.recipe.findMany({
-		where: { id: { in: ids } },
+		where: visibilityWhere
+			? { AND: [{ id: { in: ids } }, visibilityWhere] }
+			: { id: { in: ids } },
 		select: { id: true, title: true, imageUrl: true, cookMinutes: true },
 	});
 
