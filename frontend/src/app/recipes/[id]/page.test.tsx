@@ -5,8 +5,13 @@ import type { Recipe } from "@/app/types/recipe";
 import RecipePage from "./page";
 import { getRecipe } from "@/lib/api";
 
+vi.mock("next/navigation", () => ({
+	useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
+}));
+
 vi.mock("@/lib/api", () => ({
 	getRecipe: vi.fn(),
+	deleteRecipe: vi.fn(),
 }));
 
 vi.mock("@/app/components/AddToPlanButton", () => ({
@@ -105,5 +110,34 @@ describe("recipe page portions", () => {
 		expect(quantityText("beef")).toBe("100g");
 		expect(screen.getByText("salt")).toBeInTheDocument();
 		expect(screen.queryByText(/tbsp/)).not.toBeInTheDocument();
+	});
+
+	it("hides edit and delete until the viewer owns the recipe", async () => {
+		await renderPage(recipe({ id: 3, title: "Shared stew", servings: 2 }));
+		expect(screen.queryByRole("link", { name: "Edit recipe" })).not.toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Delete recipe" })).not.toBeInTheDocument();
+
+		cleanup();
+		await renderPage(recipe({ id: 3, title: "My stew", servings: 2, isOwner: true }));
+		expect(screen.getByRole("link", { name: "Edit recipe" })).toHaveAttribute("href", "/recipes/3/edit");
+		expect(screen.getByRole("button", { name: "Delete recipe" })).toBeInTheDocument();
+	});
+
+	it("shows Not set when the recipe has no nutrition", async () => {
+		await renderPage(
+			recipe({
+				id: 6,
+				title: "Unset stew",
+				servings: 2,
+				calories: null,
+				protein: null,
+				carbohydrate: null,
+				fat: null,
+				fibre: null,
+				salt: null,
+			}),
+		);
+
+		expect(screen.getAllByText("Not set")).toHaveLength(6);
 	});
 });

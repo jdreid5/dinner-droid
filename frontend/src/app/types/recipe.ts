@@ -4,7 +4,19 @@ export type Ingredient = {
 	unit: string | null;
 	altText: string | null;
 	isPantry: boolean;
+	/** Present only for an ingredient that belongs to the signed-in user. */
+	private?: boolean;
+	userIngredientId?: number;
 }
+
+export type RecipeNutrition = {
+	calories: number | null;
+	protein: number | null;
+	carbohydrate: number | null;
+	fat: number | null;
+	fibre: number | null;
+	salt: number | null;
+};
 
 export type Step = {
 	n: number;
@@ -28,6 +40,8 @@ export type Recipe = {
 	notes?: string | null;
 	steps?: Step[];
 	ingredients?: Ingredient[];
+	/** True when the signed-in user owns this recipe. */
+	isOwner?: boolean;
 }
 
 export type Nutrition = {
@@ -48,6 +62,14 @@ export type PlanItemSummary = {
 	/** Per-recipe override. Null uses the plan-wide portion count. */
 	portions: number | null;
 	servings: number | null;
+	/** Per-portion nutrition. Absent on older payloads; null fields mean unset. */
+	nutrition?: RecipeNutrition;
+};
+
+export type PlanNutritionSummary = RecipeNutrition & {
+	includedRecipeCount: number;
+	excludedRecipeCount: number;
+	omittedFieldCounts: Record<keyof RecipeNutrition, number>;
 };
 
 export type Plan = {
@@ -56,14 +78,18 @@ export type Plan = {
 	notes: string | null;
 	createdAt: string;
 	items: PlanItemSummary[];
+	nutritionSummary?: PlanNutritionSummary;
 };
 
 export type ShoppingListItem = {
 	ingredientId?: number;
+	userIngredientId?: number;
 	name: string;
 	qty: number | null;
 	unit: string | null;
 	isPantry: boolean;
+	/** True for a private ingredient. Those lines have no retailer product. */
+	private?: boolean;
 };
 
 export type PinnedProduct = {
@@ -79,6 +105,31 @@ export type ProductChoice = {
 	label: string | null;
 	product: PinnedProduct;
 	updatedAt: string;
+};
+
+export type RecipeIngredientInput =
+	| string
+	| {
+			line: string;
+			catalogueIngredientId?: number;
+			userIngredientId?: number;
+			createPrivateName?: string;
+	  };
+
+export type RecipeWriteBody = {
+	title: string;
+	servings: number;
+	cookMinutes: number;
+	imageUrl: string | null;
+	steps: { n: number; body: string }[];
+	ingredients: RecipeIngredientInput[];
+	tags: string[];
+	calories: number | null;
+	protein: number | null;
+	carbohydrate: number | null;
+	fat: number | null;
+	fibre: number | null;
+	salt: number | null;
 };
 
 export type User = {

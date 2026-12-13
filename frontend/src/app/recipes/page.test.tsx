@@ -27,6 +27,7 @@ describe("recipes page empty state", () => {
 		expect(getSearchedRecipes).not.toHaveBeenCalled();
 		expect(screen.getByText("No recipes found")).toBeInTheDocument();
 		expect(screen.getByText("There aren't any recipes to show just yet.")).toBeInTheDocument();
+		expect(screen.getByRole("link", { name: "Add a recipe" })).toHaveAttribute("href", "/recipes/new");
 	});
 
 	it("shows a search empty state when search returns no recipes", async () => {

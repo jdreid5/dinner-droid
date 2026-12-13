@@ -103,6 +103,12 @@ export async function shareListText(title: string, text: string): Promise<ShareL
 	return copied ? "copied" : "failed";
 }
 
-export function shoppingItemKey(item: Pick<ShoppingListItem, "name" | "unit">): string {
+export function shoppingItemKey(
+	item: Pick<ShoppingListItem, "name" | "unit"> &
+		Partial<Pick<ShoppingListItem, "private" | "userIngredientId">>,
+): string {
+	if (item.private && item.userIngredientId != null) {
+		return `private:${item.userIngredientId}|${item.unit ?? ""}`;
+	}
 	return `${item.name}|${item.unit ?? ""}`;
 }

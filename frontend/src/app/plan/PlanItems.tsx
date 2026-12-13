@@ -1,9 +1,41 @@
 "use client";
 
 import Link from "next/link";
-import type { PlanItemSummary } from "@/app/types/recipe";
+import { useSyncExternalStore } from "react";
+import type { PlanItemSummary, RecipeNutrition } from "@/app/types/recipe";
+import {
+	NUTRITION_FIELDS,
+	nutritionExclusionNote,
+	recipeHasNutrition,
+	summarisePlanNutrition,
+} from "@/lib/planNutrition";
+import {
+	getOverallPortionsServerSnapshot,
+	readOverallPortions,
+	subscribeOverallPortions,
+} from "@/lib/portions";
 import RecipePortionControl from "./RecipePortionControl";
 import { usePlanItemPortions } from "./usePlanItemPortions";
+
+const NUTRITION_LABELS: Record<(typeof NUTRITION_FIELDS)[number], { label: string; unit: string }> = {
+	calories: { label: "Calories", unit: "kcal" },
+	protein: { label: "Protein", unit: "g" },
+	carbohydrate: { label: "Carbohydrate", unit: "g" },
+	fat: { label: "Fat", unit: "g" },
+	fibre: { label: "Fibre", unit: "g" },
+	salt: { label: "Salt", unit: "g" },
+};
+
+function recipeNutritionLabel(nutrition: RecipeNutrition): string {
+	if (!recipeHasNutrition(nutrition)) return "Not set";
+	if (nutrition.calories != null) return `${nutrition.calories} kcal`;
+	return "Nutrition set";
+}
+
+function formatTotal(value: number | null, unit: string): string {
+	if (value == null) return "Not set";
+	return `${value} ${unit}`;
+}
 
 function rowClass(override: boolean) {
 	return override
@@ -19,6 +51,29 @@ export default function PlanItems({
 	items: PlanItemSummary[];
 }) {
 	const editor = usePlanItemPortions(planId, items);
+	const overallPortions = useSyncExternalStore(
+		subscribeOverallPortions,
+		readOverallPortions,
+		getOverallPortionsServerSnapshot,
+	);
+	const tracked = items.filter(
+		(item): item is PlanItemSummary & { nutrition: RecipeNutrition } => item.nutrition !== undefined,
+	);
+	const summary =
+		tracked.length === 0
+			? null
+			: summarisePlanNutrition(
+					tracked.map((item) => ({
+						nutrition: item.nutrition,
+						portions: editor.portionsFor(item.recipeId),
+					})),
+					overallPortions,
+				);
+	const exclusion = summary ? nutritionExclusionNote(summary.excludedRecipeCount) : null;
+	const omittedField =
+		summary != null &&
+		summary.includedRecipeCount > 0 &&
+		NUTRITION_FIELDS.some((field) => summary.omittedFieldCounts[field] > 0);
 
 	return (
 		<div className="mb-8">
@@ -61,6 +116,11 @@ export default function PlanItems({
 								{item.cookMinutes} min
 							</span>
 						)}
+						{item.nutrition && (
+							<span className="whitespace-nowrap text-xs text-muted">
+								{recipeNutritionLabel(item.nutrition)}
+							</span>
+						)}
 						<RecipePortionControl
 							planId={planId}
 							recipeId={item.recipeId}
@@ -74,6 +134,32 @@ export default function PlanItems({
 				);
 			})}
 			</ul>
+			{summary && (
+				<section
+					aria-label="Plan nutrition"
+					className="mt-6 rounded-xl border border-border bg-surface px-4 py-4"
+				>
+					<h2 className="text-sm font-medium text-ink">Nutrition</h2>
+					<dl className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+						{NUTRITION_FIELDS.map((field) => (
+							<div key={field}>
+								<dt className="text-xs font-medium uppercase tracking-wide text-muted">
+									{NUTRITION_LABELS[field].label}
+								</dt>
+								<dd className="font-mono text-sm tabular-nums text-ink">
+									{formatTotal(summary[field], NUTRITION_LABELS[field].unit)}
+								</dd>
+							</div>
+						))}
+					</dl>
+					{exclusion && <p className="mt-3 text-sm text-muted">{exclusion}</p>}
+					{omittedField && (
+						<p className="mt-1 text-sm text-muted">
+							Nutrients left blank on an included recipe are left out of these totals.
+						</p>
+					)}
+				</section>
+			)}
 		</div>
 	);
 }

@@ -37,6 +37,9 @@ export function IngredientsTable({ ingredients }: { ingredients: Ingredient[] })
 						>
 							<span className="text-sm text-ink">
 								{ingredient.name}
+								{ingredient.private && (
+									<span className="ml-2 text-xs text-muted">Your ingredient</span>
+								)}
 							</span>
 							<span className="font-mono text-sm tabular-nums text-muted">
 								{qty}{ingredient.unit}

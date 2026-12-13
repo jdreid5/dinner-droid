@@ -231,6 +231,14 @@ describe("shoppingItemKey", () => {
 	it("includes the unit so the same name in two units stays distinct", () => {
 		expect(shoppingItemKey({ name: "chicken breast", unit: "g" })).toBe("chicken breast|g");
 		expect(shoppingItemKey({ name: "onions", unit: null })).toBe("onions|");
+		expect(
+			shoppingItemKey({
+				name: "chicken breast",
+				unit: "g",
+				private: true,
+				userIngredientId: 4,
+			}),
+		).toBe("private:4|g");
 	});
 });
 
