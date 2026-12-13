@@ -4,6 +4,8 @@ export type Ingredient = {
 	unit: string | null;
 	altText: string | null;
 	isPantry: boolean;
+	/** Catalogue row this line is stored against. */
+	catalogueIngredientId?: number;
 	/** Present only for an ingredient that belongs to the signed-in user. */
 	private?: boolean;
 	userIngredientId?: number;

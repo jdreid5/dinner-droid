@@ -76,6 +76,9 @@ export function emptyLine(): FormLine {
 	return { key: nextLineKey(), text: "", resolution: { kind: "auto" } };
 }
 
+/** Separator used when the write API joins original lines that share an ingredient. */
+const MERGED_LINE_SEPARATOR = "; ";
+
 export function lineTextFromIngredient(item: Ingredient): string {
 	const alt = item.altText?.trim();
 	if (alt) return alt;
@@ -84,17 +87,40 @@ export function lineTextFromIngredient(item: Ingredient): string {
 	return [qty, unit, item.name].filter((part) => part !== "").join(" ");
 }
 
+export function lineTextsFromIngredient(item: Ingredient): string[] {
+	const alt = item.altText?.trim() ?? "";
+	if (alt.includes(MERGED_LINE_SEPARATOR)) {
+		const parts = alt
+			.split(MERGED_LINE_SEPARATOR)
+			.map((part) => part.trim())
+			.filter((part) => part.length > 0);
+		if (parts.length > 1) return parts;
+	}
+	const single = lineTextFromIngredient(item);
+	return single ? [single] : [];
+}
+
+function resolutionForIngredient(item: Ingredient): LineResolution {
+	if (item.private && item.userIngredientId) {
+		return { kind: "private", userIngredientId: item.userIngredientId, name: item.name };
+	}
+	if (item.catalogueIngredientId) {
+		return { kind: "catalogue", ingredientId: item.catalogueIngredientId, name: item.name };
+	}
+	return { kind: "auto" };
+}
+
 export function linesFromIngredients(ingredients: Ingredient[] | undefined): FormLine[] {
 	const items = ingredients ?? [];
-	if (items.length === 0) return [emptyLine()];
-	return items.map((item) => ({
-		key: nextLineKey(),
-		text: lineTextFromIngredient(item),
-		resolution:
-			item.private && item.userIngredientId
-				? { kind: "private", userIngredientId: item.userIngredientId, name: item.name }
-				: { kind: "auto" },
-	}));
+	const lines = items.flatMap((item) => {
+		const resolution = resolutionForIngredient(item);
+		return lineTextsFromIngredient(item).map((text) => ({
+			key: nextLineKey(),
+			text,
+			resolution,
+		}));
+	});
+	return lines.length > 0 ? lines : [emptyLine()];
 }
 
 export function lineNeedsChoice(line: FormLine, match: IngredientMatchState | undefined): boolean {

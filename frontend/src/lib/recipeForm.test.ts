@@ -184,6 +184,47 @@ describe("ingredient lines", () => {
 		expect(lineNeedsChoice(lines[0]!, undefined)).toBe(false);
 	});
 
+	it("keeps an explicit catalogue choice and splits a merged line into the originals", () => {
+		const lines = linesFromIngredients([
+			{
+				name: "spaghetti",
+				qty: 250,
+				unit: "g",
+				altText: "200g spaghetti; 50g spaghetti",
+				isPantry: false,
+				catalogueIngredientId: 4,
+			},
+			{
+				name: "spaghetti",
+				qty: 2,
+				unit: null,
+				altText: "2 dragonfruit",
+				isPantry: false,
+				catalogueIngredientId: 4,
+			},
+		]);
+
+		expect(lines.map((line) => line.text)).toEqual([
+			"200g spaghetti",
+			"50g spaghetti",
+			"2 dragonfruit",
+		]);
+		expect(lines.map((line) => line.resolution)).toEqual([
+			{ kind: "catalogue", ingredientId: 4, name: "spaghetti" },
+			{ kind: "catalogue", ingredientId: 4, name: "spaghetti" },
+			{ kind: "catalogue", ingredientId: 4, name: "spaghetti" },
+		]);
+
+		const result = validateRecipeForm(values({ lines }), new Set());
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.body.ingredients).toEqual([
+			{ line: "200g spaghetti", catalogueIngredientId: 4 },
+			{ line: "50g spaghetti", catalogueIngredientId: 4 },
+			{ line: "2 dragonfruit", catalogueIngredientId: 4 },
+		]);
+	});
+
 	it("asks for a choice only when a free-text line did not match", () => {
 		const line: FormLine = { key: "a", text: "dragonfruit", resolution: { kind: "auto" } };
 		expect(lineNeedsChoice(line, undefined)).toBe(false);
