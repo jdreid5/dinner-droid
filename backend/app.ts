@@ -27,6 +27,15 @@ import {
 } from "./lib/recipeVisibility";
 import { indexRecipeSafe, removeRecipesFromSearchIndex } from "./search/indexRecipe";
 import {
+	createUserRecipe,
+	deleteUserRecipe,
+	isRecipeDeleteConfirmed,
+	RECIPE_NOT_FOUND_ERROR,
+	updateUserRecipe,
+	type UserRecipeWriteFailure,
+	type UserRecipeWriteHooks,
+} from "./lib/userRecipeWrite";
+import {
 	deleteUserAccount,
 	parseAccountDeletionConfirmation,
 } from "./lib/deleteUserAccount";
@@ -66,6 +75,8 @@ export const DEFAULT_PRODUCT_CHOICE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_PRODUCT_CHOICE_MAX = 120;
 export const DEFAULT_INGREDIENT_PARSE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_INGREDIENT_PARSE_MAX = 60;
+export const DEFAULT_RECIPE_WRITE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_RECIPE_WRITE_MAX = 30;
 export const MAX_INGREDIENT_ID_FILTER = 200;
 
 export type AuthRateLimitOptions = {
@@ -85,6 +96,17 @@ export type IngredientParseRateLimitOptions = {
 	max?: number;
 };
 
+export type RecipeWriteRateLimitOptions = {
+	windowMs?: number;
+	max?: number;
+};
+
+export type RecipeWriteOptions = UserRecipeWriteHooks & {
+	indexRecipe?: (prisma: PrismaClient, recipeId: number) => Promise<void>;
+	deleteUserPhotoFiles?: (files: UserPhotoFileRef[]) => Promise<void>;
+	removeRecipesFromSearch?: (recipeIds: number[]) => Promise<void>;
+};
+
 export type AccountDeletionOptions = {
 	/** Test seam. Runs inside the deletion transaction, after owned rows are removed and before commit. */
 	beforeCommit?: () => Promise<void> | void;
@@ -102,6 +124,8 @@ export type CreateAppOptions = {
 	authRateLimit?: AuthRateLimitOptions;
 	productChoiceRateLimit?: ProductChoiceRateLimitOptions;
 	ingredientParseRateLimit?: IngredientParseRateLimitOptions;
+	recipeWriteRateLimit?: RecipeWriteRateLimitOptions;
+	recipeWrites?: RecipeWriteOptions;
 	accountDeletion?: AccountDeletionOptions;
 };
 
@@ -487,6 +511,75 @@ type RecipeItemRow = {
 };
 type RecipeTagRow = { tag: { slug: string } };
 
+type RecipeDetailRecord = {
+	id: number;
+	ownerId: number | null;
+	title: string;
+	sourceUrl: string | null;
+	imageUrl: string | null;
+	servings: number | null;
+	cookMinutes: number | null;
+	calories: number | null;
+	protein: number | null;
+	carbohydrate: number | null;
+	fat: number | null;
+	fibre: number | null;
+	salt: number | null;
+	notes: string | null;
+	steps: StepOut[];
+	items: RecipeItemRow[];
+	tags: RecipeTagRow[];
+};
+
+const recipeDetailInclude = {
+	steps: { orderBy: { n: "asc" as const } },
+	items: { include: { ingredient: true } },
+	tags: { include: { tag: true } },
+};
+
+function serializeRecipeDetail(recipe: RecipeDetailRecord, viewer: RecipeViewer | null) {
+	return {
+		id: recipe.id,
+		isOwner: isRecipeOwner(viewer, recipe),
+		title: recipe.title,
+		sourceUrl: recipe.sourceUrl,
+		imageUrl: recipe.imageUrl,
+		servings: recipe.servings,
+		cookMinutes: recipe.cookMinutes,
+		calories: recipe.calories,
+		protein: recipe.protein,
+		carbohydrate: recipe.carbohydrate,
+		fat: recipe.fat,
+		fibre: recipe.fibre,
+		salt: recipe.salt,
+		notes: recipe.notes,
+		steps: recipe.steps.map((step) => ({
+			n: step.n,
+			body: step.body,
+		})),
+		ingredients: recipe.items.map((item) => ({
+			name: item.ingredient.name,
+			qty: item.qty,
+			unit: item.unit,
+			altText: item.altText,
+			isPantry: item.ingredient.isPantry,
+		})),
+		tags: recipe.tags.map((tag) => tag.tag.slug),
+	};
+}
+
+function recipeWriteErrorBody(failure: UserRecipeWriteFailure): {
+	error: string;
+	unmatched?: NonNullable<UserRecipeWriteFailure["unmatched"]>;
+	plans?: NonNullable<UserRecipeWriteFailure["plans"]>;
+} {
+	return {
+		error: failure.error,
+		...(failure.unmatched ? { unmatched: failure.unmatched } : {}),
+		...(failure.plans ? { plans: failure.plans } : {}),
+	};
+}
+
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const POSITIVE_INT_STRING_REGEX = /^\d+$/;
 
@@ -722,6 +815,58 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		message: { error: "Too many ingredient parse requests. Please try again later." },
 	});
 
+	// Authenticated writes are limited per user. ipKeyGenerator still runs so a
+	// request that reaches this limiter without a session is limited per IP,
+	// and express-rate-limit's IPv6 key check stays satisfied.
+	const recipeWriteRateLimitKey = (req: Request): string => {
+		const ip = ipKeyGenerator(resolveClientIp(req, { proxySharedSecret, trustProxy }));
+		const userId = req.auth?.user.id;
+		return userId !== undefined ? `user:${userId}` : ip;
+	};
+
+	const recipeWriteLimiter = rateLimit({
+		windowMs: options.recipeWriteRateLimit?.windowMs ?? DEFAULT_RECIPE_WRITE_WINDOW_MS,
+		limit: options.recipeWriteRateLimit?.max ?? DEFAULT_RECIPE_WRITE_MAX,
+		standardHeaders: "draft-8",
+		legacyHeaders: false,
+		keyGenerator: recipeWriteRateLimitKey,
+		message: { error: "Too many recipe changes. Please try again later." },
+	});
+
+	const recipeWriteHooks = (): UserRecipeWriteHooks => {
+		const beforeCommit = options.recipeWrites?.beforeCommit;
+		return beforeCommit ? { beforeCommit } : {};
+	};
+
+	const indexSavedRecipe = async (recipeId: number): Promise<void> => {
+		try {
+			await (options.recipeWrites?.indexRecipe ?? indexRecipeSafe)(prisma, recipeId);
+		} catch (err: unknown) {
+			console.error(`[recipe index ${recipeId}]`, err);
+		}
+	};
+
+	const cleanupRecipePhotos = async (
+		recipeId: number,
+		files: UserPhotoFileRef[],
+	): Promise<void> => {
+		try {
+			await (options.recipeWrites?.deleteUserPhotoFiles ?? deleteUserPhotoFiles)(files);
+		} catch (err: unknown) {
+			console.error(`[recipe photos ${recipeId}]`, err);
+		}
+	};
+
+	const removeSavedRecipeFromSearch = async (recipeId: number): Promise<void> => {
+		try {
+			await (options.recipeWrites?.removeRecipesFromSearch ?? removeRecipesFromSearchIndex)([
+				recipeId,
+			]);
+		} catch (err: unknown) {
+			console.error(`[recipe search remove ${recipeId}]`, err);
+		}
+	};
+
 	// ----- Routes -----
 	app.get("/api/recipes", optionalAuth, async (req: Request, res: Response) => {
 		try {
@@ -764,50 +909,126 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 			const recipe = await prisma.recipe.findUnique({
 				where: { id: Number(id) },
-				include: {
-					steps: { orderBy: { n: "asc" } },
-					items: { include: { ingredient: true } },
-					tags: { include: { tag: true } },
-				},
+				include: recipeDetailInclude,
 			});
 
 			const viewer = recipeViewer(req);
 			if (!recipe || !canViewRecipe(viewer, recipe, builtinRecipeAllowlist)) {
-				return res.status(404).json({ error: "Recipe not found" });
+				return res.status(404).json({ error: RECIPE_NOT_FOUND_ERROR });
 			}
 
-			return res.json({
-				id: recipe.id,
-				isOwner: isRecipeOwner(viewer, recipe),
-				title: recipe.title,
-				sourceUrl: recipe.sourceUrl,
-				imageUrl: recipe.imageUrl,
-				servings: recipe.servings,
-				cookMinutes: recipe.cookMinutes,
-				calories: recipe.calories,
-				protein: recipe.protein,
-				carbohydrate: recipe.carbohydrate,
-				fat: recipe.fat,
-				fibre: recipe.fibre,
-				salt: recipe.salt,
-				notes: recipe.notes,
-				steps: recipe.steps.map((step: StepOut) => ({
-					n: step.n,
-					body: step.body,
-				})),
-				ingredients: recipe.items.map((item: RecipeItemRow) => ({
-					name: item.ingredient.name,
-					qty: item.qty,
-					unit: item.unit,
-					altText: item.altText,
-					isPantry: item.ingredient.isPantry,
-				})),
-				tags: recipe.tags.map((tag: RecipeTagRow) => tag.tag.slug),
-			});
+			return res.json(serializeRecipeDetail(recipe, viewer));
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/recipes/:id", true);
 		}
 	});
+
+	const respondWithSavedRecipe = async (
+		req: Request,
+		res: Response,
+		statusCode: number,
+		recipeId: number,
+		context: string,
+	) => {
+		const recipe = await prisma.recipe.findUnique({
+			where: { id: recipeId },
+			include: recipeDetailInclude,
+		});
+		const viewer = recipeViewer(req);
+		if (!recipe || !canViewRecipe(viewer, recipe, builtinRecipeAllowlist)) {
+			return sendServerError(res, new Error("Saved recipe was not visible"), context, true);
+		}
+		return res.status(statusCode).json(serializeRecipeDetail(recipe, viewer));
+	};
+
+	app.post("/api/recipes", authenticate, recipeWriteLimiter, async (req: Request, res: Response) => {
+		try {
+			const result = await createUserRecipe(
+				prisma,
+				req.auth!.user.id,
+				req.body,
+				recipeWriteHooks(),
+			);
+			if (!result.ok) {
+				return res.status(result.status).json(recipeWriteErrorBody(result));
+			}
+			// User recipes are indexed with the same document shape as built-in
+			// recipes. searchRecipes already applies visibleRecipeWhere.
+			await indexSavedRecipe(result.recipeId);
+			return await respondWithSavedRecipe(req, res, 201, result.recipeId, "POST /api/recipes");
+		} catch (err: unknown) {
+			return sendServerError(res, err, "POST /api/recipes", true);
+		}
+	});
+
+	const updateOwnedRecipe = async (req: Request, res: Response) => {
+		const context = `${req.method} /api/recipes/:id`;
+		try {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
+				return res.status(400).json({ error: "Invalid recipe ID" });
+			}
+			const viewer = recipeViewer(req);
+			if (!viewer) {
+				return res.status(401).json({ error: "Authentication required" });
+			}
+			const result = await updateUserRecipe(
+				prisma,
+				viewer,
+				builtinRecipeAllowlist,
+				id,
+				req.body,
+				recipeWriteHooks(),
+			);
+			if (!result.ok) {
+				return res.status(result.status).json(recipeWriteErrorBody(result));
+			}
+			await indexSavedRecipe(result.recipeId);
+			if (result.removedPhotoFiles.length > 0) {
+				await cleanupRecipePhotos(result.recipeId, result.removedPhotoFiles);
+			}
+			return await respondWithSavedRecipe(req, res, 200, result.recipeId, context);
+		} catch (err: unknown) {
+			return sendServerError(res, err, context, true);
+		}
+	};
+
+	app.put("/api/recipes/:id", authenticate, recipeWriteLimiter, updateOwnedRecipe);
+	app.patch("/api/recipes/:id", authenticate, recipeWriteLimiter, updateOwnedRecipe);
+
+	app.delete(
+		"/api/recipes/:id",
+		authenticate,
+		recipeWriteLimiter,
+		async (req: Request, res: Response) => {
+			try {
+				const id = parseRouteId(req.params.id);
+				if (id === null) {
+					return res.status(400).json({ error: "Invalid recipe ID" });
+				}
+				const viewer = recipeViewer(req);
+				if (!viewer) {
+					return res.status(401).json({ error: "Authentication required" });
+				}
+				const result = await deleteUserRecipe(
+					prisma,
+					viewer,
+					builtinRecipeAllowlist,
+					id,
+					isRecipeDeleteConfirmed(req.body, req.query.confirm),
+					recipeWriteHooks(),
+				);
+				if (!result.ok) {
+					return res.status(result.status).json(recipeWriteErrorBody(result));
+				}
+				await cleanupRecipePhotos(result.recipeId, result.photoFiles);
+				await removeSavedRecipeFromSearch(result.recipeId);
+				return res.json({ ok: true });
+			} catch (err: unknown) {
+				return sendServerError(res, err, "DELETE /api/recipes/:id", true);
+			}
+		},
+	);
 
 	app.get("/api/plans", authenticate, async (req: Request, res: Response) => {
 		try {

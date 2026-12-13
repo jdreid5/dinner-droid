@@ -1,4 +1,5 @@
 import { Prisma, type PrismaClient } from "../generated/prisma/client";
+import { collectRecipePhotoFiles, deleteRecipeRows } from "./deleteRecipeRows";
 import { type UserPhotoFileRef } from "./deleteUserPhotos";
 
 export const ACCOUNT_DELETION_CONFIRMATION = "DELETE";
@@ -35,15 +36,14 @@ export function parseAccountDeletionConfirmation(
  * removed only after that user's recipes and plans are gone. Deleting the user
  * first would turn their recipes into built-in recipes (ownerId null).
  *
- * Child rows are deleted explicitly. Schema onDelete actions are left unchanged
- * and are not relied on. Built-in recipes (ownerId null), shared catalogue rows
- * (Ingredient, Tag, Retailer, RetailerProduct), and other users' accounts,
- * plans, and recipes are not deleted.
+ * Child rows are deleted explicitly. Owned recipes go through `deleteRecipeRows`,
+ * which also removes other users' plan items and favourites pointing at them.
+ * Schema onDelete actions are left unchanged and are not relied on. Built-in
+ * recipes (ownerId null), shared catalogue rows (Ingredient, Tag, Retailer,
+ * RetailerProduct), and other users' accounts, plans, and recipes are not deleted.
  *
- * Favourite and plan-item rows that point at a recipe owned by this user are
- * removed, including rows whose user or plan belongs to someone else. Those
- * recipes cannot remain: PlanItem.recipe is ON DELETE RESTRICT, so the link
- * has to go before the recipe does. The other user's plan record stays.
+ * PlanItem.recipe is ON DELETE RESTRICT, so those links have to go before the
+ * recipe does. The other user's plan record stays.
  *
  * Shopping lists are computed from plan items and are not stored as their own
  * table. Removing the user's plans and plan items removes that server-side
@@ -80,45 +80,15 @@ async function deleteOwnedAccountRows(
 		},
 	});
 
-	const photoFiles: UserPhotoFileRef[] = [];
-	for (const recipe of ownedRecipes) {
-		if (recipe.imageUrl) {
-			photoFiles.push({
-				userId,
-				recipeId: recipe.id,
-				imageUrl: recipe.imageUrl,
-				source: "recipe",
-			});
-		}
-		for (const step of recipe.steps) {
-			if (step.imageUrl) {
-				photoFiles.push({
-					userId,
-					recipeId: recipe.id,
-					imageUrl: step.imageUrl,
-					source: "step",
-				});
-			}
-		}
-	}
-
+	const photoFiles = collectRecipePhotoFiles(userId, ownedRecipes);
 	const recipeIds = ownedRecipes.map((recipe) => recipe.id);
 
-	await tx.planItem.deleteMany({
-		where: {
-			OR: [{ plan: { ownerId: userId } }, { recipe: { ownerId: userId } }],
-		},
-	});
-	await tx.favourite.deleteMany({
-		where: {
-			OR: [{ userId }, { recipe: { ownerId: userId } }],
-		},
-	});
-	await tx.recipeTag.deleteMany({ where: { recipe: { ownerId: userId } } });
-	await tx.orderHistory.deleteMany({ where: { recipe: { ownerId: userId } } });
-	await tx.recipeIngredient.deleteMany({ where: { recipe: { ownerId: userId } } });
-	await tx.step.deleteMany({ where: { recipe: { ownerId: userId } } });
-	await tx.recipe.deleteMany({ where: { ownerId: userId } });
+	// The user's own plan items and favourites may point at recipes they do not
+	// own. Remove those before the owned-recipe graph, which covers every
+	// remaining link to the recipes being deleted.
+	await tx.planItem.deleteMany({ where: { plan: { ownerId: userId } } });
+	await tx.favourite.deleteMany({ where: { userId } });
+	await deleteRecipeRows(tx, recipeIds);
 	await tx.plan.deleteMany({ where: { ownerId: userId } });
 	await tx.userProductChoice.deleteMany({ where: { userId } });
 	await tx.session.deleteMany({ where: { userId } });
