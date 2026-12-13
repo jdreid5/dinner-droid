@@ -63,6 +63,20 @@ describe("indexRecipe", () => {
 		expect(upsert).not.toHaveBeenCalled();
 	});
 
+	it("indexes a user-owned recipe with the same document shape as a built-in recipe", async () => {
+		const { prisma } = createPrisma({ ...storedRecipe, ownerId: 9 });
+		const upsert = vi.fn().mockResolvedValue({});
+		installAdminClient(upsert);
+
+		await indexRecipe(prisma, 4);
+
+		expect(upsert).toHaveBeenCalledWith({
+			id: "4",
+			title: "Shakshuka",
+			ingredients: ["eggs", "tomatoes"],
+		});
+	});
+
 	it("upserts the search document after ensuring the collection", async () => {
 		const { prisma } = createPrisma(storedRecipe);
 		const upsert = vi.fn().mockResolvedValue({});
