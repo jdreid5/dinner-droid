@@ -1,7 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { PageContainer } from "@/app/components/ui";
-import RecipeForm from "../RecipeForm";
+import RecipeCreator from "./RecipeCreator";
 
 export default async function NewRecipePage() {
 	const cookieStore = await cookies();
@@ -11,7 +11,7 @@ export default async function NewRecipePage() {
 
 	return (
 		<PageContainer className="max-w-2xl">
-			<RecipeForm mode="create" />
+			<RecipeCreator />
 		</PageContainer>
 	);
 }
