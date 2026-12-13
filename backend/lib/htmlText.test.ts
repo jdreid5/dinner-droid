@@ -13,6 +13,15 @@ describe("sanitizeRecipeText", () => {
 
 	it("keeps line breaks from block tags in lines mode", () => {
 		expect(sanitizeRecipeText("<p>Chop.</p><p>Cook.</p>", "lines")).toBe("Chop.\nCook.");
+		expect(sanitizeRecipeText("A<br>B<br/>C", "lines")).toBe("A\nB\nC");
+	});
+
+	it("leaves an unclosed script tag's text and finishes a long unclosed run quickly", () => {
+		expect(sanitizeRecipeText("<script>alert(1)")).toBe("alert(1)");
+		const raw = "<".repeat(100_000);
+		const started = Date.now();
+		expect(sanitizeRecipeText(raw)).toBe(raw);
+		expect(Date.now() - started).toBeLessThan(300);
 	});
 });
 

@@ -225,6 +225,28 @@ describe("fetchRecipeHtml", () => {
 		expect(calls).toBe(4);
 	});
 
+	it("times out while DNS resolution is still pending", async () => {
+		let settled = false;
+		const started = Date.now();
+		await expect(
+			fetchRecipeHtml("https://recipes.example/slow-dns", {
+				timeoutMs: 40,
+				resolve: () =>
+					new Promise((resolve) => {
+						setTimeout(() => {
+							settled = true;
+							resolve([PUBLIC_IP]);
+						}, 400);
+					}),
+				transport: async () => {
+					throw new Error("should not connect");
+				},
+			}),
+		).rejects.toMatchObject({ code: "timeout" });
+		expect(Date.now() - started).toBeLessThan(180);
+		expect(settled).toBe(false);
+	});
+
 	it("times out when the response never arrives", async () => {
 		const transport: SafeFetchTransport = (exchange) =>
 			new Promise((_resolve, reject) => {

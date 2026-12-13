@@ -259,6 +259,28 @@ export const nodeTransport: SafeFetchTransport = (exchange) =>
 		request.end();
 	});
 
+async function resolveWithinDeadline(
+	resolve: (hostname: string) => Promise<string[]>,
+	hostname: string,
+	deadline: number,
+): Promise<string[]> {
+	const remaining = deadline - Date.now();
+	if (remaining <= 0) throw new SafeFetchError("timeout");
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const pending = resolve(hostname);
+	pending.catch(() => undefined);
+	try {
+		return await Promise.race([
+			pending,
+			new Promise<string[]>((_, reject) => {
+				timer = setTimeout(() => reject(new SafeFetchError("timeout")), remaining);
+			}),
+		]);
+	} finally {
+		if (timer) clearTimeout(timer);
+	}
+}
+
 function requestHeaders(hostHeader: string): Record<string, string> {
 	return {
 		Host: hostHeader,
@@ -289,7 +311,7 @@ export async function fetchRecipeHtml(
 
 		let addresses: string[];
 		try {
-			addresses = await resolve(target.hostname);
+			addresses = await resolveWithinDeadline(resolve, target.hostname, deadline);
 		} catch (err) {
 			throw asSafeFetchError(err, deadline);
 		}
