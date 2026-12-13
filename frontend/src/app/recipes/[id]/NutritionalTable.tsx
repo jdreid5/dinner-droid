@@ -25,7 +25,7 @@ export function NutritionalTable({ nutrition }: { nutrition: Nutrition }) {
 					<div key={stat.label}>
 						<SectionHeading className="mb-1">{stat.label}</SectionHeading>
 						<p className="font-mono text-lg font-semibold tabular-nums text-ink">
-							{stat.value ?? "—"}{stat.value != null && stat.unit}
+							{stat.value == null ? "Not set" : `${stat.value}${stat.unit}`}
 						</p>
 					</div>
 				))}

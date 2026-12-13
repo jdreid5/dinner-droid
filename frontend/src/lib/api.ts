@@ -1,4 +1,4 @@
-import type { Recipe, Plan, PlanItemSummary, ShoppingListItem, User, FavouriteRecipe, ProductChoice } from "@/app/types/recipe";
+import type { Recipe, Plan, PlanItemSummary, ShoppingListItem, User, FavouriteRecipe, ProductChoice, RecipeWriteBody } from "@/app/types/recipe";
 import type { RetailerSlug } from "@/lib/retailer";
 
 export class ApiError extends Error {
@@ -111,6 +111,22 @@ export async function getRecipe(id: string | number): Promise<Recipe> {
 	});
 	if (!res.ok) {
 		throw new Error(`Failed to fetch recipe: ${res.statusText}`);
+	}
+	return res.json();
+}
+
+/** Client load for the edit page. 404 is reported as a missing recipe. */
+export async function loadRecipe(id: string | number): Promise<Recipe> {
+	const res = await fetch(`${getApiBase()}/api/recipes/${id}`, {
+		cache: "no-store",
+		headers: { ...(await authHeaders()) },
+	});
+	if (!res.ok) {
+		if (res.status === 404) {
+			const body = await res.text();
+			throw new ApiError("Recipe not found", res.status, res.statusText, body);
+		}
+		throw await apiError(res, "Could not load recipe");
 	}
 	return res.json();
 }
@@ -371,6 +387,85 @@ export async function deleteAccount(): Promise<{ ok: boolean }> {
 	});
 	if (!res.ok) {
 		throw await apiError(res, "Failed to delete account");
+	}
+	return res.json();
+}
+
+export type IngredientSearchHit = {
+	source: "catalogue" | "private";
+	id: number;
+	name: string;
+};
+
+export type IngredientParseResult = {
+	parsed: { name: string };
+	match: {
+		ingredientId: number | null;
+		matchedName: string | null;
+		matchType: string;
+	};
+};
+
+export async function parseIngredientLines(lines: string[]): Promise<IngredientParseResult[]> {
+	const res = await fetch(`${getApiBase()}/api/ingredients/parse`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify({ lines }),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not check ingredients");
+	}
+	const body = (await res.json()) as { results: IngredientParseResult[] };
+	return body.results;
+}
+
+export async function searchIngredients(query: string): Promise<IngredientSearchHit[]> {
+	const res = await fetch(
+		`${getApiBase()}/api/ingredients/search?q=${encodeURIComponent(query)}`,
+		{
+			cache: "no-store",
+			headers: { ...(await authHeaders()) },
+		},
+	);
+	if (!res.ok) {
+		throw await apiError(res, "Could not search ingredients");
+	}
+	const body = (await res.json()) as { results: IngredientSearchHit[] };
+	return body.results;
+}
+
+export async function createRecipe(body: RecipeWriteBody): Promise<Recipe> {
+	const res = await fetch(`${getApiBase()}/api/recipes`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify(body),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not save recipe");
+	}
+	return res.json();
+}
+
+export async function updateRecipe(id: number, body: RecipeWriteBody): Promise<Recipe> {
+	const res = await fetch(`${getApiBase()}/api/recipes/${id}`, {
+		method: "PUT",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify(body),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not save recipe");
+	}
+	return res.json();
+}
+
+export async function deleteRecipe(id: number, confirm = false): Promise<{ ok: boolean }> {
+	const res = await fetch(`${getApiBase()}/api/recipes/${id}`, {
+		method: "DELETE",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify(confirm ? { confirm: true } : {}),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not delete recipe");
 	}
 	return res.json();
 }

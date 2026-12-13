@@ -4,6 +4,7 @@ import RecipeCard from "./RecipeCard";
 import { Recipe } from "../types/recipe";
 import { Suspense } from "react";
 import { PageContainer, SectionHeading } from "@/app/components/ui";
+import Link from "next/link";
 
 export default async function RecipesPage({ searchParams }: { searchParams: Promise<{ [key: string]: string | string[] | undefined }>}) {
 	const { q } = await searchParams;
@@ -34,6 +35,14 @@ export default async function RecipesPage({ searchParams }: { searchParams: Prom
 				<h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
 					Recipes
 				</h1>
+				<div className="mt-4">
+					<Link
+						href="/recipes/new"
+						className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background"
+					>
+						Add a recipe
+					</Link>
+				</div>
 			</header>
 			<div id="search-bar" className="mb-10 flex items-center justify-center">
 				<Suspense>

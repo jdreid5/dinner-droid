@@ -6,6 +6,8 @@ import { PortionSelector } from "./PortionSelector";
 import AddToPlanButton from "@/app/components/AddToPlanButton";
 import FavouriteButton from "@/app/components/FavouriteButton";
 import { Badge, PageContainer, SectionHeading } from "@/app/components/ui";
+import Link from "next/link";
+import RecipeDeleteButton from "../RecipeDeleteButton";
 
 function formatStepBody(body: string) {
 	return body.charAt(0) + body.slice(1).replace(/([A-Z])/g, "$1");
@@ -19,11 +21,18 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
 		<PageContainer>
 			<PortionProvider key={recipe.id} servings={recipe.servings}>
 				<div className="mb-10 grid gap-6 md:grid-cols-2 md:gap-8">
-					<img
-						src={recipe.imageUrl || ""}
-						alt={`aerial photo of ${recipe.title}`}
-						className="w-full rounded-xl border border-border object-cover aspect-[4/3]"
-					/>
+					{recipe.imageUrl ? (
+						<img
+							src={recipe.imageUrl}
+							alt={`aerial photo of ${recipe.title}`}
+							className="w-full rounded-xl border border-border object-cover aspect-[4/3]"
+						/>
+					) : (
+						<div
+							aria-hidden="true"
+							className="aspect-[4/3] w-full rounded-xl border border-border bg-surface"
+						/>
+					)}
 					<div className="flex flex-col justify-center">
 						<SectionHeading className="mb-3 text-accent">Recipe</SectionHeading>
 						<h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">
@@ -45,6 +54,17 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
 								variant="detail"
 							/>
 							<FavouriteButton recipeId={recipe.id} />
+							{recipe.isOwner && (
+								<>
+									<Link
+										href={`/recipes/${recipe.id}/edit`}
+										className="inline-flex items-center justify-center rounded-md border border-border px-3 py-1.5 text-sm font-medium text-ink transition-colors hover:bg-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+									>
+										Edit recipe
+									</Link>
+									<RecipeDeleteButton recipeId={recipe.id} />
+								</>
+							)}
 						</div>
 					</div>
 				</div>
