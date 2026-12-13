@@ -38,6 +38,7 @@ import { searchRecipes } from "./search/searchRecipes";
 import { createImportRouter } from "./import";
 import { isValidRetailerSlug, type RetailerSlug } from "./lib/retailerUrlBuilder";
 import { parseRetailerProductUrl, validateOptionalLabel } from "./lib/retailerProductUrl";
+import { parseIngredientLines, validateIngredientParseBody } from "./lib/ingredientParse";
 
 export const GENERIC_SERVER_ERROR = "Internal server error";
 export const SIGNUP_ACCEPTED_MESSAGE =
@@ -63,6 +64,8 @@ export const DEFAULT_SIGNUP_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const DEFAULT_SIGNUP_MAX = 10;
 export const DEFAULT_PRODUCT_CHOICE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_PRODUCT_CHOICE_MAX = 120;
+export const DEFAULT_INGREDIENT_PARSE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_INGREDIENT_PARSE_MAX = 60;
 export const MAX_INGREDIENT_ID_FILTER = 200;
 
 export type AuthRateLimitOptions = {
@@ -73,6 +76,11 @@ export type AuthRateLimitOptions = {
 };
 
 export type ProductChoiceRateLimitOptions = {
+	windowMs?: number;
+	max?: number;
+};
+
+export type IngredientParseRateLimitOptions = {
 	windowMs?: number;
 	max?: number;
 };
@@ -93,6 +101,7 @@ export type CreateAppOptions = {
 	proxySharedSecret?: string | null;
 	authRateLimit?: AuthRateLimitOptions;
 	productChoiceRateLimit?: ProductChoiceRateLimitOptions;
+	ingredientParseRateLimit?: IngredientParseRateLimitOptions;
 	accountDeletion?: AccountDeletionOptions;
 };
 
@@ -702,6 +711,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		legacyHeaders: false,
 		keyGenerator: authRateLimitKey,
 		message: { error: "Too many product choice requests. Please try again later." },
+	});
+
+	const ingredientParseLimiter = rateLimit({
+		windowMs: options.ingredientParseRateLimit?.windowMs ?? DEFAULT_INGREDIENT_PARSE_WINDOW_MS,
+		limit: options.ingredientParseRateLimit?.max ?? DEFAULT_INGREDIENT_PARSE_MAX,
+		standardHeaders: "draft-8",
+		legacyHeaders: false,
+		keyGenerator: authRateLimitKey,
+		message: { error: "Too many ingredient parse requests. Please try again later." },
 	});
 
 	// ----- Routes -----
@@ -1429,6 +1447,29 @@ export function createApp(options: CreateAppOptions = {}): Express {
 					"DELETE /api/product-choices/:ingredientId/:retailerSlug",
 					true,
 				);
+			}
+		},
+	);
+
+	// Read-only: parses free-text lines and matches the shared catalogue. No writes.
+	app.post(
+		"/api/ingredients/parse",
+		ingredientParseLimiter,
+		authenticate,
+		async (req: Request, res: Response) => {
+			try {
+				const validated = validateIngredientParseBody(req.body);
+				if (!validated.ok) {
+					return res.status(400).json({ error: validated.error });
+				}
+
+				const catalogue = await prisma.ingredient.findMany({
+					select: { id: true, name: true },
+					orderBy: { id: "asc" },
+				});
+				return res.json({ results: parseIngredientLines(validated.lines, catalogue) });
+			} catch (err: unknown) {
+				return sendServerError(res, err, "POST /api/ingredients/parse", true);
 			}
 		},
 	);
