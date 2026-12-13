@@ -261,6 +261,21 @@ describe("resolveIngredientLines", () => {
 		});
 	});
 
+	it("adds count-based lines whose unit is null", () => {
+		const result = resolveIngredientLines(["2 onions", "1 onion"], catalogue);
+		expect(result).toEqual({
+			ok: true,
+			ingredients: [
+				{
+					ingredientId: 2,
+					qty: 3,
+					unit: null,
+					altText: "2 onions; 1 onion",
+				},
+			],
+		});
+	});
+
 	it("drops qty and unit when duplicate lines cannot be added", () => {
 		const result = resolveIngredientLines(["200g spaghetti", "1 spaghetti"], catalogue);
 		expect(result.ok).toBe(true);

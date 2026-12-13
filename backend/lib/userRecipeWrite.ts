@@ -396,13 +396,10 @@ function mergePreparedLines(
 			continue;
 		}
 
-		if (
-			prev.unit &&
-			line.unit &&
-			prev.unit === line.unit &&
-			prev.qty != null &&
-			line.qty != null
-		) {
+		// Null units are equal: "2 onions" and "1 onion" are both count-based.
+		// A numbered quantity and a different unit, or a range with no quantity,
+		// still cannot be added and fall through below.
+		if (prev.unit === line.unit && prev.qty != null && line.qty != null) {
 			const qty = prev.qty + line.qty;
 			if (qty > USER_RECIPE_LIMITS.maxIngredientQty) {
 				return {
