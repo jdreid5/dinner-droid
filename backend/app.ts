@@ -48,6 +48,14 @@ import { createImportRouter } from "./import";
 import { isValidRetailerSlug, type RetailerSlug } from "./lib/retailerUrlBuilder";
 import { parseRetailerProductUrl, validateOptionalLabel } from "./lib/retailerProductUrl";
 import { parseIngredientLines, validateIngredientParseBody } from "./lib/ingredientParse";
+import {
+	searchIngredientsForUser,
+	validateIngredientSearchQuery,
+} from "./lib/ingredientSearch";
+import {
+	summarisePlanNutrition,
+	type RecipeNutrition,
+} from "./lib/planNutrition";
 
 export const GENERIC_SERVER_ERROR = "Internal server error";
 export const SIGNUP_ACCEPTED_MESSAGE =
@@ -77,6 +85,9 @@ export const DEFAULT_INGREDIENT_PARSE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_INGREDIENT_PARSE_MAX = 60;
 export const DEFAULT_RECIPE_WRITE_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_RECIPE_WRITE_MAX = 30;
+export const DEFAULT_INGREDIENT_SEARCH_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_INGREDIENT_SEARCH_MAX = 60;
+export const DEFAULT_PLAN_WIDE_PORTIONS = 2;
 export const MAX_INGREDIENT_ID_FILTER = 200;
 
 export type AuthRateLimitOptions = {
@@ -97,6 +108,11 @@ export type IngredientParseRateLimitOptions = {
 };
 
 export type RecipeWriteRateLimitOptions = {
+	windowMs?: number;
+	max?: number;
+};
+
+export type IngredientSearchRateLimitOptions = {
 	windowMs?: number;
 	max?: number;
 };
@@ -125,6 +141,7 @@ export type CreateAppOptions = {
 	productChoiceRateLimit?: ProductChoiceRateLimitOptions;
 	ingredientParseRateLimit?: IngredientParseRateLimitOptions;
 	recipeWriteRateLimit?: RecipeWriteRateLimitOptions;
+	ingredientSearchRateLimit?: IngredientSearchRateLimitOptions;
 	recipeWrites?: RecipeWriteOptions;
 	accountDeletion?: AccountDeletionOptions;
 };
@@ -308,20 +325,32 @@ export type ShoppingListIngredientInput = {
 	};
 };
 
+export type ShoppingListPrivateIngredientInput = {
+	qty: number | null;
+	unit: string | null;
+	userIngredient: {
+		id: number;
+		name: string;
+	};
+};
+
 export type ShoppingListPlanItemInput = {
 	portions: number | null;
 	recipe: {
 		servings: number | null;
 		items: ShoppingListIngredientInput[];
+		userItems?: ShoppingListPrivateIngredientInput[];
 	};
 };
 
 export type AggregatedShoppingListItem = {
-	ingredientId: number;
+	ingredientId?: number;
+	userIngredientId?: number;
 	name: string;
 	qty: number | null;
 	unit: string | null;
 	isPantry: boolean;
+	private?: boolean;
 };
 
 /**
@@ -335,7 +364,15 @@ export function aggregateShoppingList(
 ): AggregatedShoppingListItem[] {
 	const totals = new Map<
 		string,
-		{ ingredientId: number; name: string; qty: number; unit: string | null; isPantry: boolean }
+		{
+			ingredientId?: number;
+			userIngredientId?: number;
+			name: string;
+			qty: number;
+			unit: string | null;
+			isPantry: boolean;
+			private?: boolean;
+		}
 	>();
 
 	for (const planItem of planItems) {
@@ -355,15 +392,48 @@ export function aggregateShoppingList(
 			cur.qty += (ri.qty ?? 1) * scale;
 			totals.set(key, cur);
 		}
+
+		for (const ri of planItem.recipe.userItems ?? []) {
+			const key = `private:${ri.userIngredient.id}|${ri.unit ?? ""}`;
+			const cur = totals.get(key) ?? {
+				userIngredientId: ri.userIngredient.id,
+				name: ri.userIngredient.name,
+				qty: 0,
+				unit: ri.unit ?? null,
+				isPantry: false,
+				private: true,
+			};
+			cur.qty += (ri.qty ?? 1) * scale;
+			totals.set(key, cur);
+		}
 	}
 
-	return [...totals.values()].map((v) => ({
-		ingredientId: v.ingredientId,
-		name: v.name,
-		qty: v.qty > 0 ? Math.round(v.qty * 100) / 100 : null,
-		unit: v.unit,
-		isPantry: v.isPantry,
-	}));
+	return [...totals.values()].map((v) => {
+		const qty = v.qty > 0 ? Math.round(v.qty * 100) / 100 : null;
+		if (v.private) {
+			if (v.userIngredientId === undefined) {
+				throw new Error("private shopping item is missing an id");
+			}
+			return {
+				userIngredientId: v.userIngredientId,
+				name: v.name,
+				qty,
+				unit: v.unit,
+				isPantry: false as const,
+				private: true as const,
+			};
+		}
+		if (v.ingredientId === undefined) {
+			throw new Error("shopping item is missing an id");
+		}
+		return {
+			ingredientId: v.ingredientId,
+			name: v.name,
+			qty,
+			unit: v.unit,
+			isPantry: v.isPantry,
+		};
+	});
 }
 
 function normalizeIpCandidate(raw: string | undefined | null): string | null {
@@ -511,6 +581,14 @@ type RecipeItemRow = {
 };
 type RecipeTagRow = { tag: { slug: string } };
 
+type RecipeUserItemRow = {
+	userIngredientId: number;
+	userIngredient: { name: string };
+	qty: number | null;
+	unit: string | null;
+	altText: string | null;
+};
+
 type RecipeDetailRecord = {
 	id: number;
 	ownerId: number | null;
@@ -528,14 +606,37 @@ type RecipeDetailRecord = {
 	notes: string | null;
 	steps: StepOut[];
 	items: RecipeItemRow[];
+	userItems: RecipeUserItemRow[];
 	tags: RecipeTagRow[];
 };
 
 const recipeDetailInclude = {
 	steps: { orderBy: { n: "asc" as const } },
 	items: { include: { ingredient: true } },
+	userItems: {
+		include: { userIngredient: true },
+		orderBy: { userIngredientId: "asc" as const },
+	},
 	tags: { include: { tag: true } },
 };
+
+function nutritionFromRecipe(recipe: {
+	calories?: number | null;
+	protein?: number | null;
+	carbohydrate?: number | null;
+	fat?: number | null;
+	fibre?: number | null;
+	salt?: number | null;
+}): RecipeNutrition {
+	return {
+		calories: recipe.calories ?? null,
+		protein: recipe.protein ?? null,
+		carbohydrate: recipe.carbohydrate ?? null,
+		fat: recipe.fat ?? null,
+		fibre: recipe.fibre ?? null,
+		salt: recipe.salt ?? null,
+	};
+}
 
 function serializeRecipeDetail(recipe: RecipeDetailRecord, viewer: RecipeViewer | null) {
 	return {
@@ -557,13 +658,24 @@ function serializeRecipeDetail(recipe: RecipeDetailRecord, viewer: RecipeViewer 
 			n: step.n,
 			body: step.body,
 		})),
-		ingredients: recipe.items.map((item) => ({
-			name: item.ingredient.name,
-			qty: item.qty,
-			unit: item.unit,
-			altText: item.altText,
-			isPantry: item.ingredient.isPantry,
-		})),
+		ingredients: [
+			...recipe.items.map((item) => ({
+				name: item.ingredient.name,
+				qty: item.qty,
+				unit: item.unit,
+				altText: item.altText,
+				isPantry: item.ingredient.isPantry,
+			})),
+			...recipe.userItems.map((item) => ({
+				name: item.userIngredient.name,
+				qty: item.qty,
+				unit: item.unit,
+				altText: item.altText,
+				isPantry: false,
+				private: true as const,
+				userIngredientId: item.userIngredientId,
+			})),
+		],
 		tags: recipe.tags.map((tag) => tag.tag.slug),
 	};
 }
@@ -681,7 +793,21 @@ const planItemRecipeSelect = {
 	imageUrl: true,
 	cookMinutes: true,
 	servings: true,
+	calories: true,
+	protein: true,
+	carbohydrate: true,
+	fat: true,
+	fibre: true,
+	salt: true,
 } as const;
+
+export function parsePlanWidePortions(raw: unknown): number {
+	const value = Array.isArray(raw) ? raw[0] : raw;
+	if (typeof value !== "string" && typeof value !== "number") return DEFAULT_PLAN_WIDE_PORTIONS;
+	const parsed = Number(value);
+	if (!Number.isFinite(parsed) || parsed < 1) return DEFAULT_PLAN_WIDE_PORTIONS;
+	return Math.min(100, parsed);
+}
 
 type PlanItemJsonSource = {
 	recipeId: number;
@@ -693,6 +819,12 @@ type PlanItemJsonSource = {
 		imageUrl: string | null;
 		cookMinutes: number | null;
 		servings: number | null;
+		calories: number | null;
+		protein: number | null;
+		carbohydrate: number | null;
+		fat: number | null;
+		fibre: number | null;
+		salt: number | null;
 	};
 };
 
@@ -705,6 +837,7 @@ function serializePlanItem(item: PlanItemJsonSource) {
 		dayIndex: item.dayIndex,
 		portions: item.portions,
 		servings: item.recipe.servings,
+		nutrition: nutritionFromRecipe(item.recipe),
 	};
 }
 
@@ -718,15 +851,24 @@ function serializePlan(
 	},
 	viewer: RecipeViewer | null,
 	allowlist: ReadonlySet<string>,
+	planWidePortions = DEFAULT_PLAN_WIDE_PORTIONS,
 ) {
+	const visibleItems = plan.items.filter((item) =>
+		canViewRecipe(viewer, item.recipe, allowlist),
+	);
 	return {
 		id: plan.id,
 		startsOn: plan.startsOn.toISOString(),
 		notes: plan.notes,
 		createdAt: plan.createdAt.toISOString(),
-		items: plan.items
-			.filter((item) => canViewRecipe(viewer, item.recipe, allowlist))
-			.map(serializePlanItem),
+		items: visibleItems.map(serializePlanItem),
+		nutritionSummary: summarisePlanNutrition(
+			visibleItems.map((item) => ({
+				nutrition: nutritionFromRecipe(item.recipe),
+				portions: item.portions,
+			})),
+			planWidePortions,
+		),
 	};
 }
 
@@ -823,6 +965,21 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		const userId = req.auth?.user.id;
 		return userId !== undefined ? `user:${userId}` : ip;
 	};
+
+	const ingredientSearchRateLimitKey = (req: Request): string => {
+		const ip = ipKeyGenerator(resolveClientIp(req, { proxySharedSecret, trustProxy }));
+		const userId = req.auth?.user.id;
+		return userId !== undefined ? `user:${userId}` : ip;
+	};
+
+	const ingredientSearchLimiter = rateLimit({
+		windowMs: options.ingredientSearchRateLimit?.windowMs ?? DEFAULT_INGREDIENT_SEARCH_WINDOW_MS,
+		limit: options.ingredientSearchRateLimit?.max ?? DEFAULT_INGREDIENT_SEARCH_MAX,
+		standardHeaders: "draft-8",
+		legacyHeaders: false,
+		keyGenerator: ingredientSearchRateLimitKey,
+		message: { error: "Too many ingredient searches. Please try again later." },
+	});
 
 	const recipeWriteLimiter = rateLimit({
 		windowMs: options.recipeWriteRateLimit?.windowMs ?? DEFAULT_RECIPE_WRITE_WINDOW_MS,
@@ -1067,7 +1224,14 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			return res.json(serializePlan(plan, recipeViewer(req), builtinRecipeAllowlist));
+			return res.json(
+				serializePlan(
+					plan,
+					recipeViewer(req),
+					builtinRecipeAllowlist,
+					parsePlanWidePortions(req.query.portions),
+				),
+			);
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans/:id", true);
 		}
@@ -1233,6 +1397,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 							recipe: {
 								include: {
 									items: { include: { ingredient: true } },
+									userItems: { include: { userIngredient: true } },
 								},
 							},
 						},
@@ -1668,6 +1833,29 @@ export function createApp(options: CreateAppOptions = {}): Express {
 					"DELETE /api/product-choices/:ingredientId/:retailerSlug",
 					true,
 				);
+			}
+		},
+	);
+
+	// Catalogue rows plus the caller's own private ingredients. Read-only.
+	app.get(
+		"/api/ingredients/search",
+		authenticate,
+		ingredientSearchLimiter,
+		async (req: Request, res: Response) => {
+			try {
+				const validated = validateIngredientSearchQuery(req.query.q);
+				if (!validated.ok) {
+					return res.status(400).json({ error: validated.error });
+				}
+				const results = await searchIngredientsForUser(
+					prisma,
+					req.auth!.user.id,
+					validated.query,
+				);
+				return res.json({ results });
+			} catch (err: unknown) {
+				return sendServerError(res, err, "GET /api/ingredients/search", true);
 			}
 		},
 	);

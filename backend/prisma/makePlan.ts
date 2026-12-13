@@ -36,7 +36,7 @@ async function main() {
 			{ title: "✓ Done - generate shopping list", value: DONE_VALUE },
 			...available.map((r: Recipe) => {
 				const time = r.cookMinutes ? `${r.cookMinutes}min` : "?min";
-				const cal = r.calories ? `${r.calories} cal` : "? cal";
+				const cal = r.calories == null ? "Not set" : `${r.calories} cal`;
 				return {
 					title: `${r.title} (${time}, ${cal})`,
 					value: r.id
@@ -104,6 +104,11 @@ async function main() {
 								include: {
 									ingredient: true
 								}
+							},
+							userItems: {
+								include: {
+									userIngredient: true
+								}
 							}
 						}
 					}
@@ -112,14 +117,19 @@ async function main() {
 		}
 	});
 
-	const totals = new Map<string, { qty: number; unit: string | null; pantry: boolean }>();
+	const totals = new Map<string, { name: string; qty: number; unit: string | null; pantry: boolean }>();
 	const scale = PORTIONS / 2;
 
 	for (const it of planWithItems!.items) {
 		for (const ri of it.recipe.items) {
 			const key = ri.ingredient.name + "|" + (ri.unit ?? "");
-			const cur = totals.get(key) ?? { qty: 0, unit: ri.unit ?? null, pantry: ri.ingredient.isPantry };
-			totals.set(key, { qty: cur.qty + (ri.qty ?? 1) * scale, unit: cur.unit, pantry: cur.pantry });
+			const cur = totals.get(key) ?? { name: ri.ingredient.name, qty: 0, unit: ri.unit ?? null, pantry: ri.ingredient.isPantry };
+			totals.set(key, { name: cur.name, qty: cur.qty + (ri.qty ?? 1) * scale, unit: cur.unit, pantry: cur.pantry });
+		}
+		for (const ri of it.recipe.userItems) {
+			const key = `private:${ri.userIngredient.id}|` + (ri.unit ?? "");
+			const cur = totals.get(key) ?? { name: ri.userIngredient.name, qty: 0, unit: ri.unit ?? null, pantry: false };
+			totals.set(key, { name: cur.name, qty: cur.qty + (ri.qty ?? 1) * scale, unit: cur.unit, pantry: false });
 		}
 	}
 
@@ -130,10 +140,9 @@ async function main() {
 	}
 
 	console.log("\n=== Shopping List ===");
-	for (const [key, v] of totals.entries()) {
-		const [name] = key.split("|");
+	for (const [, v] of totals.entries()) {
 		const u = v.unit || "";
-		console.log(`${name}${v.pantry ? " (pantry)" : ""}: ${v.qty || ""} ${u}`.trim());
+		console.log(`${v.name}${v.pantry ? " (pantry)" : ""}: ${v.qty || ""} ${u}`.trim());
 	}
 }
 

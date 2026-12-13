@@ -56,7 +56,10 @@ describe("indexRecipe", () => {
 
 		expect(findUnique).toHaveBeenCalledWith({
 			where: { id: 4 },
-			include: { items: { include: { ingredient: true } } },
+			include: {
+				items: { include: { ingredient: true } },
+				userItems: { include: { userIngredient: true } },
+			},
 		});
 		expect(ensureRecipeCollection).not.toHaveBeenCalled();
 		expect(getTypesenseAdminClient).not.toHaveBeenCalled();

@@ -371,6 +371,14 @@ describe("plan item portions API (SQLite integration)", () => {
 			dayIndex,
 			portions,
 			servings: recipe.servings,
+			nutrition: {
+				calories: null,
+				protein: null,
+				carbohydrate: null,
+				fat: null,
+				fibre: null,
+				salt: null,
+			},
 		};
 	}
 
@@ -510,7 +518,16 @@ describe("plan item portions API (SQLite integration)", () => {
 			]);
 			for (const item of res.body.items) {
 				expect(Object.keys(item).sort()).toEqual(
-					["cookMinutes", "dayIndex", "imageUrl", "portions", "recipeId", "servings", "title"].sort(),
+					[
+						"cookMinutes",
+						"dayIndex",
+						"imageUrl",
+						"nutrition",
+						"portions",
+						"recipeId",
+						"servings",
+						"title",
+					].sort(),
 				);
 			}
 

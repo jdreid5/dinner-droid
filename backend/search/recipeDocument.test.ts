@@ -24,6 +24,17 @@ describe("toRecipeDocument", () => {
 		});
 	});
 
+	it("includes private ingredient names after catalogue names", () => {
+		const recipe: RecipeWithIngredients = {
+			id: 7,
+			title: "Chilli oil noodles",
+			items: [{ ingredient: { name: "noodles" } }],
+			userItems: [{ userIngredient: { name: "chilli crisp" } }],
+		};
+
+		expect(toRecipeDocument(recipe).ingredients).toEqual(["noodles", "chilli crisp"]);
+	});
+
 	it("handles recipes with no ingredients", () => {
 		const recipe: RecipeWithIngredients = {
 			id: 42,

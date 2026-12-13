@@ -40,7 +40,9 @@ export function parseAccountDeletionConfirmation(
  * which also removes other users' plan items and favourites pointing at them.
  * Schema onDelete actions are left unchanged and are not relied on. Built-in
  * recipes (ownerId null), shared catalogue rows (Ingredient, Tag, Retailer,
- * RetailerProduct), and other users' accounts, plans, and recipes are not deleted.
+ * RetailerProduct), and other users' accounts, plans, recipes, and private
+ * ingredients are not deleted. The caller's UserIngredient rows are deleted
+ * in this transaction, including any that no recipe still references.
  *
  * PlanItem.recipe is ON DELETE RESTRICT, so those links have to go before the
  * recipe does. The other user's plan record stays.
@@ -89,6 +91,7 @@ async function deleteOwnedAccountRows(
 	await tx.planItem.deleteMany({ where: { plan: { ownerId: userId } } });
 	await tx.favourite.deleteMany({ where: { userId } });
 	await deleteRecipeRows(tx, recipeIds);
+	await tx.userIngredient.deleteMany({ where: { ownerId: userId } });
 	await tx.plan.deleteMany({ where: { ownerId: userId } });
 	await tx.userProductChoice.deleteMany({ where: { userId } });
 	await tx.session.deleteMany({ where: { userId } });

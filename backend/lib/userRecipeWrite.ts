@@ -2,16 +2,24 @@
  * Create, replace, and delete recipes owned by the signed-in user.
  *
  * Ingredient lines are parsed and matched against the existing catalogue.
- * A line with no confident match is returned to the caller and is not stored.
- * RecipeIngredient.ingredientId is required, and there is no free-text
- * ingredient column that can stand without a catalogue row, so unmatched
- * lines cannot be saved. This module does not insert Ingredient rows.
+ * A line with no confident match, and no explicit catalogue or private
+ * choice, is returned to the caller and is not stored. An explicit private
+ * choice writes a UserIngredient owned by the caller. This module does not
+ * insert shared Ingredient rows.
  */
 
 import { Prisma, type PrismaClient } from "../generated/prisma/client";
-import { collectRecipePhotoFiles, deleteRecipeRows } from "./deleteRecipeRows";
+import {
+	collectRecipePhotoFiles,
+	deleteRecipeRows,
+	deleteUnreferencedUserIngredients,
+} from "./deleteRecipeRows";
 import type { UserPhotoFileRef } from "./deleteUserPhotos";
-import type { CatalogueIngredient } from "./ingredientMatcher";
+import { normalisedIngredientKey, type CatalogueIngredient } from "./ingredientMatcher";
+import {
+	EMPTY_RECIPE_NUTRITION,
+	type RecipeNutrition,
+} from "./planNutrition";
 import {
 	MAX_INGREDIENT_PARSE_LINE_LENGTH,
 	MAX_INGREDIENT_PARSE_LINES,
@@ -52,7 +60,21 @@ export const USER_RECIPE_LIMITS = {
 	maxIngredientQty: 100000,
 	maxUnitLength: 30,
 	maxAltTextLength: 4000,
+	maxPrivateIngredientNameLength: 150,
+	maxCalories: 50000,
+	maxMacro: 10000,
 } as const;
+
+export type IngredientLineChoice =
+	| { kind: "match" }
+	| { kind: "catalogue"; ingredientId: number }
+	| { kind: "private"; userIngredientId: number }
+	| { kind: "createPrivate"; name: string };
+
+export type IngredientLineDraft = {
+	line: string;
+	choice: IngredientLineChoice;
+};
 
 export type UnmatchedIngredientLine = {
 	index: number;
@@ -66,12 +88,20 @@ export type ValidatedUserRecipe = {
 	cookMinutes: number;
 	imageUrl: string | null;
 	steps: { n: number; body: string }[];
-	ingredientLines: string[];
+	ingredientLines: IngredientLineDraft[];
 	tags: string[];
+	nutrition: RecipeNutrition;
 };
 
 export type ResolvedRecipeIngredient = {
 	ingredientId: number;
+	qty: number | null;
+	unit: string | null;
+	altText: string | null;
+};
+
+export type ResolvedPrivateIngredient = {
+	userIngredientId: number;
 	qty: number | null;
 	unit: string | null;
 	altText: string | null;
@@ -272,19 +302,15 @@ export function validateUserRecipeBody(body: unknown): ValidationResult<Validate
 			error: `ingredients cannot exceed ${MAX_INGREDIENT_PARSE_LINES} items`,
 		};
 	}
-	const ingredientLines: string[] = [];
+	const ingredientLines: IngredientLineDraft[] = [];
 	for (const [idx, line] of body.ingredients.entries()) {
-		if (typeof line !== "string") {
-			return { ok: false, error: `ingredients[${idx}] must be a string` };
-		}
-		if (line.length > MAX_INGREDIENT_PARSE_LINE_LENGTH) {
-			return {
-				ok: false,
-				error: `ingredients[${idx}] must be at most ${MAX_INGREDIENT_PARSE_LINE_LENGTH} characters`,
-			};
-		}
-		ingredientLines.push(line);
+		const parsedLine = parseIngredientDraft(line, idx);
+		if (!parsedLine.ok) return parsedLine;
+		ingredientLines.push(parsedLine.draft);
 	}
+
+	const nutrition = parseNutrition(body);
+	if (!nutrition.ok) return nutrition;
 
 	if (!Array.isArray(body.tags)) {
 		return { ok: false, error: "tags must be an array of strings" };
@@ -326,8 +352,131 @@ export function validateUserRecipeBody(body: unknown): ValidationResult<Validate
 			steps,
 			ingredientLines,
 			tags,
+			nutrition: nutrition.value,
 		},
 	};
+}
+
+function parsePositiveId(value: unknown): number | null {
+	if (typeof value !== "number" || !Number.isSafeInteger(value) || value <= 0) return null;
+	return value;
+}
+
+function parseIngredientDraft(
+	raw: unknown,
+	idx: number,
+): { ok: true; draft: IngredientLineDraft } | { ok: false; error: string } {
+	if (typeof raw === "string") {
+		if (raw.length > MAX_INGREDIENT_PARSE_LINE_LENGTH) {
+			return {
+				ok: false,
+				error: `ingredients[${idx}] must be at most ${MAX_INGREDIENT_PARSE_LINE_LENGTH} characters`,
+			};
+		}
+		return { ok: true, draft: { line: raw, choice: { kind: "match" } } };
+	}
+	if (!isPlainObject(raw)) {
+		return { ok: false, error: `ingredients[${idx}] must be a string or an object with a line` };
+	}
+	if (typeof raw.line !== "string") {
+		return { ok: false, error: `ingredients[${idx}].line must be a string` };
+	}
+	if (raw.line.length > MAX_INGREDIENT_PARSE_LINE_LENGTH) {
+		return {
+			ok: false,
+			error: `ingredients[${idx}].line must be at most ${MAX_INGREDIENT_PARSE_LINE_LENGTH} characters`,
+		};
+	}
+
+	const hasCatalogue = Object.prototype.hasOwnProperty.call(raw, "catalogueIngredientId");
+	const hasPrivate = Object.prototype.hasOwnProperty.call(raw, "userIngredientId");
+	const hasCreate = Object.prototype.hasOwnProperty.call(raw, "createPrivateName");
+	const choiceCount = Number(hasCatalogue) + Number(hasPrivate) + Number(hasCreate);
+	if (choiceCount > 1) {
+		return {
+			ok: false,
+			error: `ingredients[${idx}] must include at most one of catalogueIngredientId, userIngredientId, and createPrivateName`,
+		};
+	}
+
+	if (hasCatalogue) {
+		const ingredientId = parsePositiveId(raw.catalogueIngredientId);
+		if (ingredientId === null) {
+			return {
+				ok: false,
+				error: `ingredients[${idx}].catalogueIngredientId must be a positive integer`,
+			};
+		}
+		return { ok: true, draft: { line: raw.line, choice: { kind: "catalogue", ingredientId } } };
+	}
+
+	if (hasPrivate) {
+		const userIngredientId = parsePositiveId(raw.userIngredientId);
+		if (userIngredientId === null) {
+			return {
+				ok: false,
+				error: `ingredients[${idx}].userIngredientId must be a positive integer`,
+			};
+		}
+		return { ok: true, draft: { line: raw.line, choice: { kind: "private", userIngredientId } } };
+	}
+
+	if (hasCreate) {
+		if (typeof raw.createPrivateName !== "string") {
+			return {
+				ok: false,
+				error: `ingredients[${idx}].createPrivateName must be a non-empty string of at most ${USER_RECIPE_LIMITS.maxPrivateIngredientNameLength} characters`,
+			};
+		}
+		const name = raw.createPrivateName.trim();
+		if (name.length === 0 || name.length > USER_RECIPE_LIMITS.maxPrivateIngredientNameLength) {
+			return {
+				ok: false,
+				error: `ingredients[${idx}].createPrivateName must be a non-empty string of at most ${USER_RECIPE_LIMITS.maxPrivateIngredientNameLength} characters`,
+			};
+		}
+		return { ok: true, draft: { line: raw.line, choice: { kind: "createPrivate", name } } };
+	}
+
+	return { ok: true, draft: { line: raw.line, choice: { kind: "match" } } };
+}
+
+function parseNutritionValue(
+	value: unknown,
+	fieldName: string,
+	integer: boolean,
+	max: number,
+): { ok: true; value: number | null } | { ok: false; error: string } {
+	if (value === undefined || value === null) return { ok: true, value: null };
+	if (typeof value === "string" && value.trim() === "") return { ok: true, value: null };
+	if (typeof value !== "number" || !Number.isFinite(value) || value < 0 || value > max) {
+		const kind = integer ? "an integer" : "a finite number";
+		return { ok: false, error: `${fieldName} must be ${kind} between 0 and ${max}` };
+	}
+	if (integer && !Number.isSafeInteger(value)) {
+		return { ok: false, error: `${fieldName} must be an integer between 0 and ${max}` };
+	}
+	return { ok: true, value };
+}
+
+function parseNutrition(
+	body: Record<string, unknown>,
+): { ok: true; value: RecipeNutrition } | { ok: false; error: string } {
+	const calories = parseNutritionValue(
+		body.calories,
+		"calories",
+		true,
+		USER_RECIPE_LIMITS.maxCalories,
+	);
+	if (!calories.ok) return calories;
+	const fields = ["protein", "carbohydrate", "fat", "fibre", "salt"] as const;
+	const nutrition: RecipeNutrition = { ...EMPTY_RECIPE_NUTRITION, calories: calories.value };
+	for (const field of fields) {
+		const parsed = parseNutritionValue(body[field], field, false, USER_RECIPE_LIMITS.maxMacro);
+		if (!parsed.ok) return parsed;
+		nutrition[field] = parsed.value;
+	}
+	return { ok: true, value: nutrition };
 }
 
 type PreparedLine = {
@@ -537,25 +686,285 @@ function removedPhotoFiles(
 	);
 }
 
-async function resolveInTransaction(
+type PlannedPrivateLine = {
+	/** Negative ids are private ingredients that still need to be created. */
+	userIngredientId: number;
+	normalisedName: string | null;
+	displayName: string;
+	qty: number | null;
+	unit: string | null;
+	altText: string | null;
+};
+
+type IngredientWritePlan = {
+	ingredients: ResolvedRecipeIngredient[];
+	privateLines: PlannedPrivateLine[];
+};
+
+function failureFromResolve(
+	resolved: { ok: false; error: string; unmatched?: UnmatchedIngredientLine[] },
+): UserRecipeWriteFailure {
+	const failure: UserRecipeWriteFailure = {
+		ok: false,
+		status: 400,
+		error: resolved.error,
+	};
+	if (resolved.unmatched) failure.unmatched = resolved.unmatched;
+	return failure;
+}
+
+function isUniqueConstraint(err: unknown): boolean {
+	return (
+		typeof err === "object" &&
+		err !== null &&
+		"code" in err &&
+		(err as { code?: unknown }).code === "P2002"
+	);
+}
+
+/**
+ * Read-only plan. Private ingredients are not inserted here, so a later
+ * validation or cap failure does not leave rows behind when the transaction
+ * returns without throwing.
+ */
+async function planIngredientDrafts(
 	tx: Prisma.TransactionClient,
-	lines: readonly string[],
-): Promise<
-	| { ok: true; ingredients: ResolvedRecipeIngredient[] }
-	| UserRecipeWriteFailure
-> {
+	ownerId: number,
+	drafts: readonly IngredientLineDraft[],
+): Promise<{ ok: true; plan: IngredientWritePlan } | UserRecipeWriteFailure> {
 	const catalogue = await loadCatalogue(tx);
-	const resolved = resolveIngredientLines(lines, catalogue);
-	if (!resolved.ok) {
-		const failure: UserRecipeWriteFailure = {
-			ok: false,
-			status: 400,
-			error: resolved.error,
-		};
-		if (resolved.unmatched) failure.unmatched = resolved.unmatched;
-		return failure;
+	const catalogueById = new Map(catalogue.map((row) => [row.id, row]));
+	const parsed = parseIngredientLines(
+		drafts.map((draft) => draft.line),
+		catalogue,
+	);
+
+	const requestedPrivateIds = [
+		...new Set(
+			drafts.flatMap((draft) =>
+				draft.choice.kind === "private" ? [draft.choice.userIngredientId] : [],
+			),
+		),
+	];
+	const ownedPrivate =
+		requestedPrivateIds.length === 0
+			? []
+			: await tx.userIngredient.findMany({
+					where: { ownerId, id: { in: requestedPrivateIds } },
+					select: { id: true, name: true, normalisedName: true },
+				});
+	const ownedById = new Map(ownedPrivate.map((row) => [row.id, row]));
+
+	const createNames = new Map<string, string>();
+	for (const draft of drafts) {
+		if (draft.choice.kind !== "createPrivate") continue;
+		const key = normalisedIngredientKey(draft.choice.name);
+		if (key.length > 0 && !createNames.has(key)) createNames.set(key, draft.choice.name);
 	}
+	const existingByKey =
+		createNames.size === 0
+			? []
+			: await tx.userIngredient.findMany({
+					where: { ownerId, normalisedName: { in: [...createNames.keys()] } },
+					select: { id: true, name: true, normalisedName: true },
+				});
+	const existingName = new Map(existingByKey.map((row) => [row.normalisedName, row]));
+
+	const unmatched: UnmatchedIngredientLine[] = [];
+	const cataloguePrepared: PreparedLine[] = [];
+	const privatePrepared: PreparedLine[] = [];
+	let hardError: string | null = null;
+	let quantityError: string | null = null;
+	let synthetic = -1;
+	const syntheticByKey = new Map<string, number>();
+	const syntheticMeta = new Map<number, { normalisedName: string; displayName: string }>();
+
+	for (let index = 0; index < drafts.length; index++) {
+		const draft = drafts[index];
+		const result = parsed[index];
+		if (!draft || !result) continue;
+		const qty = quantityForLine(result.parsed);
+		if (!qty.ok) {
+			quantityError ??= `ingredients[${index}] ${qty.error}`;
+			continue;
+		}
+
+		if (draft.choice.kind === "match") {
+			if (result.match.ingredientId === null || result.match.matchType === "none") {
+				unmatched.push({
+					index,
+					line: draft.line,
+					name: result.parsed.name,
+				});
+				continue;
+			}
+			cataloguePrepared.push({
+				index,
+				ingredientId: result.match.ingredientId,
+				matchedName: result.match.matchedName ?? result.parsed.name,
+				qty: qty.qty,
+				unit: qty.unit,
+				altText: draft.line,
+			});
+			continue;
+		}
+
+		if (draft.choice.kind === "catalogue") {
+			const row = catalogueById.get(draft.choice.ingredientId);
+			if (!row) {
+				hardError ??= `ingredients[${index}] catalogue ingredient was not found`;
+				continue;
+			}
+			cataloguePrepared.push({
+				index,
+				ingredientId: row.id,
+				matchedName: row.name,
+				qty: qty.qty,
+				unit: qty.unit,
+				altText: draft.line,
+			});
+			continue;
+		}
+
+		let userIngredientId: number;
+		let displayName: string;
+		let normalisedName: string | null = null;
+		if (draft.choice.kind === "private") {
+			const row = ownedById.get(draft.choice.userIngredientId);
+			if (!row) {
+				hardError ??= `ingredients[${index}] private ingredient was not found`;
+				continue;
+			}
+			userIngredientId = row.id;
+			displayName = row.name;
+		} else {
+			normalisedName = normalisedIngredientKey(draft.choice.name);
+			if (normalisedName.length === 0) {
+				hardError ??= `ingredients[${index}] private ingredient name is empty after normalisation`;
+				continue;
+			}
+			const existing = existingName.get(normalisedName);
+			if (existing) {
+				userIngredientId = existing.id;
+				displayName = existing.name;
+				normalisedName = null;
+			} else {
+				const reused = syntheticByKey.get(normalisedName);
+				displayName = createNames.get(normalisedName) ?? draft.choice.name;
+				if (reused !== undefined) {
+					userIngredientId = reused;
+				} else {
+					userIngredientId = synthetic;
+					syntheticByKey.set(normalisedName, synthetic);
+					syntheticMeta.set(synthetic, { normalisedName, displayName });
+					synthetic -= 1;
+				}
+			}
+		}
+
+		const altText =
+			draft.line.trim().length > 0 ? draft.line : displayName;
+		privatePrepared.push({
+			index,
+			ingredientId: userIngredientId,
+			matchedName: displayName,
+			qty: qty.qty,
+			unit: qty.unit,
+			altText,
+		});
+	}
+
+	if (hardError) return { ok: false, status: 400, error: hardError };
+	if (unmatched.length > 0) {
+		return { ok: false, status: 400, error: UNMATCHED_INGREDIENTS_ERROR, unmatched };
+	}
+	if (quantityError) return { ok: false, status: 400, error: quantityError };
+
+	const mergedCatalogue = mergePreparedLines(cataloguePrepared);
+	if (!mergedCatalogue.ok) return failureFromResolve(mergedCatalogue);
+	const mergedPrivate = mergePreparedLines(privatePrepared);
+	if (!mergedPrivate.ok) return failureFromResolve(mergedPrivate);
+
+	return {
+		ok: true,
+		plan: {
+			ingredients: mergedCatalogue.ingredients,
+			privateLines: mergedPrivate.ingredients.map((item) => {
+				const meta = syntheticMeta.get(item.ingredientId);
+				return {
+					userIngredientId: item.ingredientId,
+					normalisedName: meta?.normalisedName ?? null,
+					displayName: meta?.displayName ?? item.ingredientId.toString(),
+					qty: item.qty,
+					unit: item.unit,
+					altText: item.altText,
+				};
+			}),
+		},
+	};
+}
+
+async function materialisePrivateIngredients(
+	tx: Prisma.TransactionClient,
+	ownerId: number,
+	plan: IngredientWritePlan,
+): Promise<ResolvedPrivateIngredient[]> {
+	const createdIds = new Map<string, number>();
+	const resolved: ResolvedPrivateIngredient[] = [];
+
+	for (const line of plan.privateLines) {
+		let userIngredientId = line.userIngredientId;
+		if (userIngredientId < 0) {
+			const normalisedName = line.normalisedName;
+			if (!normalisedName) {
+				throw new Error("private ingredient create is missing a normalised name");
+			}
+			const already = createdIds.get(normalisedName);
+			if (already !== undefined) {
+				userIngredientId = already;
+			} else {
+				try {
+					const row = await tx.userIngredient.create({
+						data: {
+							ownerId,
+							name: line.displayName,
+							normalisedName,
+						},
+						select: { id: true },
+					});
+					userIngredientId = row.id;
+				} catch (err: unknown) {
+					if (!isUniqueConstraint(err)) throw err;
+					const row = await tx.userIngredient.findUnique({
+						where: { ownerId_normalisedName: { ownerId, normalisedName } },
+						select: { id: true },
+					});
+					if (!row) throw err;
+					userIngredientId = row.id;
+				}
+				createdIds.set(normalisedName, userIngredientId);
+			}
+		}
+		resolved.push({
+			userIngredientId,
+			qty: line.qty,
+			unit: line.unit,
+			altText: line.altText,
+		});
+	}
+
 	return resolved;
+}
+
+function recipeNutritionData(nutrition: RecipeNutrition) {
+	return {
+		calories: nutrition.calories,
+		protein: nutrition.protein,
+		carbohydrate: nutrition.carbohydrate,
+		fat: nutrition.fat,
+		fibre: nutrition.fibre,
+		salt: nutrition.salt,
+	};
 }
 
 async function runBeforeCommit(hooks: UserRecipeWriteHooks): Promise<void> {
@@ -575,14 +984,15 @@ export async function createUserRecipe(
 	const data = validated.data;
 
 	return prisma.$transaction(async (tx) => {
-		const resolved = await resolveInTransaction(tx, data.ingredientLines);
-		if (!resolved.ok) return resolved;
+		const planned = await planIngredientDrafts(tx, userId, data.ingredientLines);
+		if (!planned.ok) return planned;
 
 		const owned = await tx.recipe.count({ where: { ownerId: userId } });
 		if (owned >= USER_RECIPE_CAP) {
 			return { ok: false, status: 409, error: USER_RECIPE_CAP_ERROR };
 		}
 
+		const privateIngredients = await materialisePrivateIngredients(tx, userId, planned.plan);
 		const tagIds = await upsertTags(tx, data.tags);
 		const recipe = await tx.recipe.create({
 			data: {
@@ -591,12 +1001,21 @@ export async function createUserRecipe(
 				imageUrl: data.imageUrl,
 				servings: data.servings,
 				cookMinutes: data.cookMinutes,
+				...recipeNutritionData(data.nutrition),
 				steps: {
 					create: data.steps.map((step) => ({ n: step.n, body: step.body })),
 				},
 				items: {
-					create: resolved.ingredients.map((item) => ({
+					create: planned.plan.ingredients.map((item) => ({
 						ingredientId: item.ingredientId,
+						qty: item.qty,
+						unit: item.unit,
+						altText: item.altText,
+					})),
+				},
+				userItems: {
+					create: privateIngredients.map((item) => ({
+						userIngredientId: item.userIngredientId,
 						qty: item.qty,
 						unit: item.unit,
 						altText: item.altText,
@@ -662,14 +1081,24 @@ export async function updateUserRecipe(
 		}
 		const data = validated.data;
 
-		const resolved = await resolveInTransaction(tx, data.ingredientLines);
-		if (!resolved.ok) return resolved;
+		const planned = await planIngredientDrafts(tx, viewer.id, data.ingredientLines);
+		if (!planned.ok) return planned;
 
+		const previousPrivate = await tx.recipeUserIngredient.findMany({
+			where: { recipeId },
+			select: { userIngredientId: true },
+		});
+		const privateIngredients = await materialisePrivateIngredients(
+			tx,
+			viewer.id,
+			planned.plan,
+		);
 		const removed = removedPhotoFiles(viewer.id, existing, data.imageUrl);
 		const tagIds = await upsertTags(tx, data.tags);
 
 		await tx.step.deleteMany({ where: { recipeId } });
 		await tx.recipeIngredient.deleteMany({ where: { recipeId } });
+		await tx.recipeUserIngredient.deleteMany({ where: { recipeId } });
 		await tx.recipeTag.deleteMany({ where: { recipeId } });
 		await tx.recipe.update({
 			where: { id: recipeId },
@@ -678,12 +1107,21 @@ export async function updateUserRecipe(
 				imageUrl: data.imageUrl,
 				servings: data.servings,
 				cookMinutes: data.cookMinutes,
+				...recipeNutritionData(data.nutrition),
 				steps: {
 					create: data.steps.map((step) => ({ n: step.n, body: step.body })),
 				},
 				items: {
-					create: resolved.ingredients.map((item) => ({
+					create: planned.plan.ingredients.map((item) => ({
 						ingredientId: item.ingredientId,
+						qty: item.qty,
+						unit: item.unit,
+						altText: item.altText,
+					})),
+				},
+				userItems: {
+					create: privateIngredients.map((item) => ({
+						userIngredientId: item.userIngredientId,
 						qty: item.qty,
 						unit: item.unit,
 						altText: item.altText,
@@ -694,6 +1132,10 @@ export async function updateUserRecipe(
 				},
 			},
 		});
+		await deleteUnreferencedUserIngredients(
+			tx,
+			previousPrivate.map((row) => row.userIngredientId),
+		);
 
 		await runBeforeCommit(hooks);
 		return { ok: true as const, recipeId, removedPhotoFiles: removed };

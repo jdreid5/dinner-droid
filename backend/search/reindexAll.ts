@@ -19,7 +19,10 @@ async function reindexAll(): Promise<void> {
 			take: BATCH_SIZE,
 			orderBy: { id: "asc" },
 			...(cursor !== undefined ? { cursor: { id: cursor }, skip: 1 } : {}),
-			include: { items: { include: { ingredient: true } } },
+			include: {
+				items: { include: { ingredient: true } },
+				userItems: { include: { userIngredient: true } },
+			},
 		});
 
 		if (recipes.length === 0) break;

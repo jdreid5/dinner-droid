@@ -66,8 +66,20 @@ describe("validateUserRecipeBody", () => {
 					{ n: 1, body: "Boil the pasta." },
 					{ n: 2, body: "Toss with the sauce." },
 				],
-				ingredientLines: ["200g spaghetti", "1 onion", "1 tsp salt"],
+				ingredientLines: [
+					{ line: "200g spaghetti", choice: { kind: "match" } },
+					{ line: "1 onion", choice: { kind: "match" } },
+					{ line: "1 tsp salt", choice: { kind: "match" } },
+				],
 				tags: ["quick", "pasta"],
+				nutrition: {
+					calories: null,
+					protein: null,
+					carbohydrate: null,
+					fat: null,
+					fibre: null,
+					salt: null,
+				},
 			},
 		});
 	});
