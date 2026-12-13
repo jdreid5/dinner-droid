@@ -32,6 +32,7 @@ model User {
   passwordResetTokens PasswordResetToken[]
   emailVerificationTokens EmailVerificationToken[]
   productChoices UserProductChoice[]
+  userIngredients UserIngredient[]
 }
 
 model Session {
@@ -106,6 +107,7 @@ model Recipe {
 
   steps     Step[]             @relation("RecipeSteps")
   items     RecipeIngredient[] @relation("RecipeItems")
+  userItems RecipeUserIngredient[]
   orders    OrderHistory[]
   planItems PlanItem[]
   tags      RecipeTag[]
@@ -285,4 +287,37 @@ model UserProductChoice {
   @@index([userId])
   @@index([ingredientId])
   @@index([retailerId])
+}
+
+// Private ingredients belong to one account. They are not catalogue rows:
+// Ingredient stays the shared list, and these tables are the only place a
+// caller's own unmatched lines are stored.
+model UserIngredient {
+  id             Int      @id @default(autoincrement())
+  ownerId        Int
+  name           String
+  normalisedName String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  owner       User                   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  recipeLinks RecipeUserIngredient[]
+
+  @@unique([ownerId, normalisedName])
+  @@index([ownerId])
+}
+
+model RecipeUserIngredient {
+  recipeId         Int
+  userIngredientId Int
+
+  recipe         Recipe         @relation(fields: [recipeId], references: [id], onDelete: Cascade)
+  userIngredient UserIngredient @relation(fields: [userIngredientId], references: [id], onDelete: Restrict)
+
+  qty     Float?
+  unit    String?
+  altText String?
+
+  @@id([recipeId, userIngredientId])
+  @@index([userIngredientId])
 }

@@ -6,7 +6,10 @@ import { getTypesenseAdminClient } from "./typesenseClient";
 export async function indexRecipe(prisma: PrismaClient, recipeId: number): Promise<void> {
 	const recipe = await prisma.recipe.findUnique({
 		where: { id: recipeId },
-		include: { items: { include: { ingredient: true } } },
+		include: {
+			items: { include: { ingredient: true } },
+			userItems: { include: { userIngredient: true } },
+		},
 	});
 
 	if (!recipe) return;
