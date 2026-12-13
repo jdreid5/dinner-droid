@@ -574,6 +574,7 @@ function sendServerError(
 // ----- Types -----
 type StepOut = { n: number; body: string };
 type RecipeItemRow = {
+	ingredientId: number;
 	ingredient: { name: string; isPantry: boolean };
 	qty: number | null;
 	unit: string | null;
@@ -665,6 +666,7 @@ function serializeRecipeDetail(recipe: RecipeDetailRecord, viewer: RecipeViewer 
 				unit: item.unit,
 				altText: item.altText,
 				isPantry: item.ingredient.isPantry,
+				catalogueIngredientId: item.ingredientId,
 			})),
 			...recipe.userItems.map((item) => ({
 				name: item.userIngredient.name,

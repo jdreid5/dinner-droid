@@ -610,6 +610,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 						unit: "g",
 						altText: "200g spaghetti",
 						isPantry: false,
+						catalogueIngredientId: spaghettiId,
 					},
 					{
 						name: "onion",
@@ -617,6 +618,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 						unit: null,
 						altText: "2 onions",
 						isPantry: false,
+						catalogueIngredientId: onionId,
 					},
 					{
 						name: "courgette",
@@ -624,6 +626,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 						unit: null,
 						altText: "1 zucchini",
 						isPantry: false,
+						catalogueIngredientId: courgetteId,
 					},
 					{
 						name: "salt",
@@ -631,6 +634,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 						unit: "tsp",
 						altText: "1 tsp salt",
 						isPantry: true,
+						catalogueIngredientId: saltId,
 					},
 				]),
 			);
@@ -725,6 +729,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 			unit: null,
 			altText: "1/2-1 tsp salt",
 			isPantry: true,
+			catalogueIngredientId: saltId,
 		});
 	});
 
@@ -741,6 +746,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 				unit: "g",
 				altText: "200g spaghetti; 50g spaghetti",
 				isPantry: false,
+				catalogueIngredientId: spaghettiId,
 			},
 		]);
 	});

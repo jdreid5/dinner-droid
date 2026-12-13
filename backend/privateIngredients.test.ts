@@ -247,6 +247,7 @@ describe("private ingredients and nutrition (SQLite)", () => {
 				unit: "g",
 				altText: "200g spaghetti",
 				isPantry: false,
+				catalogueIngredientId: spaghettiId,
 			});
 			expect(res.body.calories).toBe(480);
 			expect(res.body.protein).toBe(18);
@@ -368,6 +369,7 @@ describe("private ingredients and nutrition (SQLite)", () => {
 				unit: null,
 				altText: "2 dragonfruit",
 				isPantry: false,
+				catalogueIngredientId: spaghettiId,
 			},
 		]);
 		expect(await catalogueNames()).toEqual(namesBefore);
