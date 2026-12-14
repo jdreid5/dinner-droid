@@ -77,6 +77,21 @@ describe("SignupPage", () => {
 		expect(loginLink).toHaveAttribute("href", "/login");
 	});
 
+	it("does not forward a backslash next value that the URL parser would send off site", async () => {
+		const user = userEvent.setup();
+		window.history.replaceState({}, "", "/signup?next=%2F%5Cevil.example.com");
+		mockSignup.mockResolvedValue({ ok: true, message: "Account request received." });
+
+		render(<SignupPage />);
+
+		await user.type(screen.getByLabelText("Email"), "cook@example.com");
+		await user.type(screen.getByLabelText(/^Password/i), "password123");
+		await user.click(screen.getByRole("button", { name: "Sign Up" }));
+
+		const loginLink = await screen.findByRole("link", { name: "Log In" });
+		expect(loginLink).toHaveAttribute("href", "/login");
+	});
+
 	it("displays error messages such as rate-limit errors", async () => {
 		const user = userEvent.setup();
 		mockSignup.mockRejectedValue(
