@@ -4,15 +4,10 @@ import { useState } from "react";
 import Link from "next/link";
 import { useAuth } from "@/app/context/AuthContext";
 import { Button, Card, Input, SectionHeading } from "@/app/components/ui";
+import { safeNextPath } from "@/lib/safeNextPath";
 
 const DEFAULT_SIGNUP_MESSAGE =
 	"If an account with that email did not already exist, it has been created. You can now log in.";
-
-function getSafeNextPath(): string {
-	const next = new URLSearchParams(window.location.search).get("next");
-	if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
-	return next;
-}
 
 export default function SignupPage() {
 	const { signup } = useAuth();
@@ -31,7 +26,7 @@ export default function SignupPage() {
 		setSubmitting(true);
 		try {
 			const result = await signup(email, password, name || undefined);
-			const nextPath = getSafeNextPath();
+			const nextPath = safeNextPath(new URLSearchParams(window.location.search).get("next"));
 			setLoginHref(
 				nextPath !== "/" ? `/login?next=${encodeURIComponent(nextPath)}` : "/login",
 			);

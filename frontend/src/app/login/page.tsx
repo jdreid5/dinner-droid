@@ -5,11 +5,10 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { useAuth } from "@/app/context/AuthContext";
 import { Button, Card, Input, SectionHeading } from "@/app/components/ui";
+import { safeNextPath } from "@/lib/safeNextPath";
 
 function getSafeNextPath(): string {
-	const next = new URLSearchParams(window.location.search).get("next");
-	if (!next || !next.startsWith("/") || next.startsWith("//")) return "/";
-	return next;
+	return safeNextPath(new URLSearchParams(window.location.search).get("next"));
 }
 
 export default function LoginPage() {
@@ -27,7 +26,7 @@ export default function LoginPage() {
 		setSubmitting(true);
 		try {
 			await login(email, password);
-		router.push(getSafeNextPath());
+			router.push(getSafeNextPath());
 			router.refresh();
 		} catch (err) {
 			setError(err instanceof Error ? err.message : "Login failed");
