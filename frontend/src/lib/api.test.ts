@@ -7,6 +7,7 @@ import {
 	getProductChoices,
 	getShoppingList,
 	getUserFacingErrorMessage,
+	importRecipe,
 	signup,
 	updatePlanItemPortions,
 	upsertProductChoice,
@@ -399,6 +400,40 @@ describe("plan portion API helpers", () => {
 			name: "ApiError",
 			status: 400,
 			message: "portions must be an integer from 1 to 20, or null",
+		});
+	});
+});
+
+describe("importRecipe", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("posts the page url and returns the draft", async () => {
+		const draft = { title: "Soup", sourceUrl: "https://recipes.example/soup" };
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify(draft), { status: 200, headers: { "Content-Type": "application/json" } }),
+		);
+		await expect(importRecipe("https://recipes.example/soup")).resolves.toEqual(draft);
+		expect(fetchSpy).toHaveBeenCalledWith(
+			"/api/recipes/import",
+			expect.objectContaining({
+				method: "POST",
+				body: JSON.stringify({ url: "https://recipes.example/soup" }),
+			}),
+		);
+	});
+
+	it("surfaces the rate-limit message", async () => {
+		vi.spyOn(globalThis, "fetch").mockResolvedValue(
+			new Response(JSON.stringify({ error: "Too many recipe imports. Please try again later." }), {
+				status: 429,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+		await expect(importRecipe("https://recipes.example/soup")).rejects.toMatchObject({
+			status: 429,
+			message: "Too many recipe imports. Please try again later.",
 		});
 	});
 });

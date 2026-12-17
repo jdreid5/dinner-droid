@@ -16,6 +16,7 @@ import {
 import {
 	NUTRITION_INPUTS,
 	emptyLine,
+	imagePreviewSrc,
 	lineNeedsChoice,
 	linesFromIngredients,
 	validateRecipeForm,
@@ -29,6 +30,9 @@ type RecipeFormProps = {
 	mode: "create" | "edit";
 	recipeId?: number;
 	initial?: Recipe;
+	initialLines?: FormLine[];
+	initialMatches?: Record<string, IngredientMatchState>;
+	sourceNote?: string | null;
 	parseDelayMs?: number;
 };
 
@@ -69,6 +73,9 @@ export default function RecipeForm({
 	mode,
 	recipeId,
 	initial,
+	initialLines,
+	initialMatches,
+	sourceNote,
 	parseDelayMs = 350,
 }: RecipeFormProps) {
 	const router = useRouter();
@@ -85,9 +92,11 @@ export default function RecipeForm({
 		const bodies = initial?.steps?.map((step) => step.body) ?? [];
 		return bodies.length > 0 ? bodies : [""];
 	});
-	const [lines, setLines] = useState<FormLine[]>(() => linesFromIngredients(initial?.ingredients));
+	const [lines, setLines] = useState<FormLine[]>(
+		() => initialLines ?? linesFromIngredients(initial?.ingredients),
+	);
 	const [nutrition, setNutrition] = useState(() => nutritionFromRecipe(initial));
-	const [matches, setMatches] = useState<Record<string, IngredientMatchState>>({});
+	const [matches, setMatches] = useState<Record<string, IngredientMatchState>>(() => initialMatches ?? {});
 	const [forced, setForced] = useState<Set<string>>(new Set());
 	const [errors, setErrors] = useState<Record<string, string>>({});
 	const [formError, setFormError] = useState<string | null>(null);
@@ -275,6 +284,7 @@ export default function RecipeForm({
 	}
 
 	const heading = mode === "edit" ? "Edit recipe" : "New recipe";
+	const previewSrc = imagePreviewSrc(imageUrl);
 
 	return (
 		<form noValidate onSubmit={onSubmit} aria-labelledby="recipe-form-heading" className="flex flex-col gap-8">
@@ -283,6 +293,7 @@ export default function RecipeForm({
 				<h1 id="recipe-form-heading" className="text-3xl font-semibold tracking-tight text-ink">
 					{heading}
 				</h1>
+				{sourceNote ? <p className="mt-2 text-sm text-muted">{sourceNote}</p> : null}
 			</div>
 
 			{formError && (
@@ -353,6 +364,13 @@ export default function RecipeForm({
 						aria-describedby={errors.imageUrl ? "recipe-image-error" : undefined}
 					/>
 					<FieldError id="recipe-image-error" message={errors.imageUrl} />
+					{previewSrc ? (
+						<img
+							src={previewSrc}
+							alt="Recipe image preview"
+							className="mt-3 aspect-[4/3] w-full max-w-sm rounded-xl border border-border object-cover"
+						/>
+					) : null}
 				</div>
 				<div>
 					<label htmlFor="recipe-tags" className="mb-1 block text-sm font-medium text-ink">
