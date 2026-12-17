@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>Page title that is not the recipe</title>
+  <script type="application/ld+json">
+  {
+    "@context": "https://schema.org",
+    "@type": "Recipe",
+    "name": "Tomato spaghetti",
+    "description": "A weeknight pasta.",
+    "recipeYield": "4 servings",
+    "prepTime": "PT15M",
+    "cookTime": "PT20M",
+    "image": "https://cdn.example.com/spaghetti.jpg",
+    "keywords": "pasta, quick",
+    "recipeIngredient": ["200g spaghetti", "2 dragonfruit"],
+    "recipeInstructions": [
+      { "@type": "HowToStep", "text": "Boil the pasta." },
+      { "@type": "HowToStep", "text": "Toss and serve." }
+    ],
+    "nutrition": {
+      "@type": "NutritionInformation",
+      "calories": "480 kcal",
+      "proteinContent": "18 g",
+      "carbohydrateContent": "60 g",
+      "fatContent": "12 g",
+      "fiberContent": "5 g",
+      "sodiumContent": "400 mg"
+    }
+  }
+  </script>
+</head>
+<body>
+  <p>LEAKED_HTML_ONLY this paragraph must not be returned</p>
+</body>
+</html>

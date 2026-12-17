@@ -67,13 +67,35 @@ export type RecipeFormErrors = Record<string, string>;
 
 let lineSeq = 0;
 
+/** Keys for lines added after the first render. Initial lines use stable indexes so server and client markup match. */
 export function nextLineKey(): string {
 	lineSeq += 1;
-	return `line-${lineSeq}`;
+	return `added-${lineSeq}`;
 }
 
 export function emptyLine(): FormLine {
 	return { key: nextLineKey(), text: "", resolution: { kind: "auto" } };
+}
+
+/** Preview only http(s) links. Other values stay in the field and are rejected on save. */
+export function imagePreviewSrc(raw: string): string | null {
+	const trimmed = raw.trim();
+	if (!trimmed || trimmed.length > RECIPE_FORM_LIMITS.maxUrlLength) return null;
+	if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if (
+			(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+			parsed.username !== "" ||
+			parsed.password !== "" ||
+			parsed.hostname.length === 0
+		) {
+			return null;
+		}
+		return parsed.href;
+	} catch {
+		return null;
+	}
 }
 
 /** Separator used when the write API joins original lines that share an ingredient. */
@@ -115,12 +137,12 @@ export function linesFromIngredients(ingredients: Ingredient[] | undefined): For
 	const lines = items.flatMap((item) => {
 		const resolution = resolutionForIngredient(item);
 		return lineTextsFromIngredient(item).map((text) => ({
-			key: nextLineKey(),
 			text,
 			resolution,
 		}));
 	});
-	return lines.length > 0 ? lines : [emptyLine()];
+	const rows = lines.length > 0 ? lines : [{ text: "", resolution: { kind: "auto" as const } }];
+	return rows.map((line, index) => ({ key: `line-${index + 1}`, ...line }));
 }
 
 export function lineNeedsChoice(line: FormLine, match: IngredientMatchState | undefined): boolean {
