@@ -59,6 +59,10 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
+      # eslint-config-next >= 16.5.0 caps TypeScript below 6.1 while the frontend uses TypeScript 7
+      - dependency-name: "eslint-config-next"
+        versions:
+          - ">=16.5.0"
     groups:
       minor-and-patch:
         patterns:
