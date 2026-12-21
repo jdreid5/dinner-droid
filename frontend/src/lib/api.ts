@@ -1,4 +1,5 @@
 import type { Recipe, Plan, PlanItemSummary, ShoppingListItem, User, FavouriteRecipe, ProductChoice, RecipeWriteBody } from "@/app/types/recipe";
+import type { RecipeImportDraft } from "@/lib/recipeImport";
 import type { RetailerSlug } from "@/lib/retailer";
 
 export class ApiError extends Error {
@@ -432,6 +433,18 @@ export async function searchIngredients(query: string): Promise<IngredientSearch
 	}
 	const body = (await res.json()) as { results: IngredientSearchHit[] };
 	return body.results;
+}
+
+export async function importRecipe(url: string): Promise<RecipeImportDraft> {
+	const res = await fetch(`${getApiBase()}/api/recipes/import`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify({ url }),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not import that recipe");
+	}
+	return res.json();
 }
 
 export async function createRecipe(body: RecipeWriteBody): Promise<Recipe> {
