@@ -235,6 +235,7 @@ describe("RecipeForm", () => {
 		const recipe: Recipe = {
 			id: 5,
 			title: "Chili",
+			sourceUrl: "https://recipes.example/chili",
 			servings: 4,
 			cookMinutes: 30,
 			calories: 500,
@@ -261,6 +262,7 @@ describe("RecipeForm", () => {
 		expect(screen.getByLabelText("Ingredient line 1")).toHaveValue("1 tbsp my chili oil");
 		expect(screen.getByText("Using your ingredient: my chili oil")).toBeInTheDocument();
 		expect(screen.getByLabelText("Calories (kcal)")).toHaveValue("500");
+		expect(screen.getByLabelText(/Source URL/)).toHaveValue("https://recipes.example/chili");
 
 		await user.clear(screen.getByLabelText("Calories (kcal)"));
 		await user.clear(screen.getByLabelText("Protein (g)"));
@@ -271,6 +273,7 @@ describe("RecipeForm", () => {
 				5,
 				expect.objectContaining({
 					title: "Chili",
+					sourceUrl: "https://recipes.example/chili",
 					calories: null,
 					protein: null,
 					ingredients: [{ line: "1 tbsp my chili oil", userIngredientId: 8 }],
@@ -279,5 +282,53 @@ describe("RecipeForm", () => {
 			);
 		});
 		expect(push).toHaveBeenCalledWith("/recipes/5");
+	});
+
+	it("updates and clears the source URL when editing", async () => {
+		const user = userEvent.setup();
+		const recipe: Recipe = {
+			id: 5,
+			title: "Chili",
+			sourceUrl: "https://recipes.example/chili",
+			servings: 4,
+			cookMinutes: 30,
+			steps: [{ n: 1, body: "Simmer." }],
+			tags: ["spicy"],
+			isOwner: true,
+			ingredients: [
+				{
+					name: "spaghetti",
+					qty: 200,
+					unit: "g",
+					altText: "200g spaghetti",
+					isPantry: false,
+					catalogueIngredientId: 4,
+				},
+			],
+		};
+		vi.mocked(api.updateRecipe).mockResolvedValue(recipe);
+		render(<RecipeForm mode="edit" recipeId={5} initial={recipe} parseDelayMs={0} />);
+
+		await user.clear(screen.getByLabelText(/Source URL/));
+		await user.type(screen.getByLabelText(/Source URL/), "https://other.example/chili");
+		await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+		await waitFor(() => {
+			expect(api.updateRecipe).toHaveBeenCalledWith(
+				5,
+				expect.objectContaining({ sourceUrl: "https://other.example/chili" }),
+			);
+		});
+
+		await user.click(screen.getByRole("button", { name: "Clear source link" }));
+		expect(screen.getByLabelText(/Source URL/)).toHaveValue("");
+		await user.click(screen.getByRole("button", { name: "Save changes" }));
+
+		await waitFor(() => {
+			expect(api.updateRecipe).toHaveBeenLastCalledWith(
+				5,
+				expect.objectContaining({ sourceUrl: null }),
+			);
+		});
 	});
 });

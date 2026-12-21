@@ -123,6 +123,45 @@ describe("recipe page portions", () => {
 		expect(screen.getByRole("button", { name: "Delete recipe" })).toBeInTheDocument();
 	});
 
+	it("links back to a safe original recipe page", async () => {
+		await renderPage(
+			recipe({
+				id: 11,
+				title: "Imported stew",
+				servings: 2,
+				sourceUrl: "https://www.recipes.example/imported-stew",
+			}),
+		);
+
+		const link = screen.getByRole("link", { name: "Original recipe on recipes.example" });
+		expect(link).toHaveAttribute("href", "https://www.recipes.example/imported-stew");
+		expect(link).toHaveAttribute("target", "_blank");
+		expect(link).toHaveAttribute("rel", "noopener noreferrer");
+	});
+
+	it("does not render an original-recipe link for unsafe schemes", async () => {
+		await renderPage(
+			recipe({
+				id: 12,
+				title: "Unsafe stew",
+				servings: 2,
+				sourceUrl: "javascript:alert(1)",
+			}),
+		);
+		expect(screen.queryByRole("link", { name: /Original recipe/ })).not.toBeInTheDocument();
+
+		cleanup();
+		await renderPage(
+			recipe({
+				id: 13,
+				title: "Data stew",
+				servings: 2,
+				sourceUrl: "data:text/html,hi",
+			}),
+		);
+		expect(screen.queryByRole("link", { name: /Original recipe/ })).not.toBeInTheDocument();
+	});
+
 	it("shows Not set when the recipe has no nutrition", async () => {
 		await renderPage(
 			recipe({

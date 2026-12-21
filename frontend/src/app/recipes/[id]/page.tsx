@@ -8,6 +8,7 @@ import FavouriteButton from "@/app/components/FavouriteButton";
 import { Badge, PageContainer, SectionHeading } from "@/app/components/ui";
 import Link from "next/link";
 import RecipeDeleteButton from "../RecipeDeleteButton";
+import { importSourceDomain, safeSourceHref } from "@/lib/recipeImport";
 
 function formatStepBody(body: string) {
 	return body.charAt(0) + body.slice(1).replace(/([A-Z])/g, "$1");
@@ -16,6 +17,8 @@ function formatStepBody(body: string) {
 export default async function RecipePage({ params }: { params: Promise<{ id: string }> }) {
 	const { id } = await params;
 	const recipe = await getRecipe(id);
+	const sourceHref = safeSourceHref(recipe.sourceUrl);
+	const sourceHost = sourceHref ? importSourceDomain(sourceHref) : null;
 
 	return (
 		<PageContainer>
@@ -43,6 +46,18 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
 								<Badge>{recipe.cookMinutes} minutes</Badge>
 							)}
 						</div>
+						{sourceHref && sourceHost ? (
+							<p className="mt-4 text-sm text-muted">
+								<a
+									href={sourceHref}
+									target="_blank"
+									rel="noopener noreferrer"
+									className="font-medium text-accent underline hover:text-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+								>
+									Original recipe on {sourceHost}
+								</a>
+							</p>
+						) : null}
 						<div className="mt-6 flex flex-wrap items-center gap-3">
 							<AddToPlanButton
 								recipe={{

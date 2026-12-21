@@ -123,6 +123,7 @@ export type RecipeWriteBody = {
 	servings: number;
 	cookMinutes: number;
 	imageUrl: string | null;
+	sourceUrl: string | null;
 	steps: { n: number; body: string }[];
 	ingredients: RecipeIngredientInput[];
 	tags: string[];

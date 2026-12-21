@@ -45,6 +45,28 @@ export function importSourceDomain(sourceUrl: string): string | null {
 	}
 }
 
+/** Safe href for linking back to an original recipe page. Other schemes are dropped. */
+export function safeSourceHref(sourceUrl: string | null | undefined): string | null {
+	if (typeof sourceUrl !== "string") return null;
+	const trimmed = sourceUrl.trim();
+	if (!trimmed || trimmed.length > RECIPE_FORM_LIMITS.maxUrlLength) return null;
+	if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+	try {
+		const parsed = new URL(trimmed);
+		if (
+			(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+			parsed.username !== "" ||
+			parsed.password !== "" ||
+			parsed.hostname.length === 0
+		) {
+			return null;
+		}
+		return parsed.href;
+	} catch {
+		return null;
+	}
+}
+
 /** The form has one time field, so prep and cook are added together for review. */
 export function cookMinutesFromImport(prepMinutes: number | null, cookMinutes: number | null): number | null {
 	if (prepMinutes == null && cookMinutes == null) return null;

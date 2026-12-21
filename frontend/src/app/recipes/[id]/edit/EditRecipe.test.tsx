@@ -21,6 +21,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 const owned: Recipe = {
 	id: 5,
 	title: "Chili",
+	sourceUrl: "https://recipes.example/chili",
 	servings: 2,
 	cookMinutes: 15,
 	steps: [{ n: 1, body: "Simmer." }],
@@ -53,6 +54,7 @@ describe("EditRecipe", () => {
 		vi.mocked(api.loadRecipe).mockResolvedValue(owned);
 		render(<EditRecipe recipeId="5" />);
 		expect(await screen.findByLabelText("Title")).toHaveValue("Chili");
+		expect(screen.getByLabelText(/Source URL/)).toHaveValue("https://recipes.example/chili");
 		expect(screen.getByRole("button", { name: "Delete recipe" })).toBeInTheDocument();
 	});
 });

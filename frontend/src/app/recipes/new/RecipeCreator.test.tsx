@@ -155,6 +155,7 @@ describe("RecipeCreator", () => {
 
 		expect(await screen.findByLabelText("Title")).toHaveValue("Tomato spaghetti");
 		expect(screen.getByText("Imported from recipes.example")).toBeInTheDocument();
+		expect(screen.getByLabelText(/Source URL/)).toHaveValue("https://www.recipes.example/spaghetti");
 		expect(screen.getByText("Description from the page")).toBeInTheDocument();
 		expect(screen.getByText("A weeknight pasta.")).toBeInTheDocument();
 		expect(screen.getByLabelText("Servings")).toHaveValue("4");
@@ -184,6 +185,7 @@ describe("RecipeCreator", () => {
 					servings: 4,
 					cookMinutes: 35,
 					imageUrl: "https://cdn.example.com/spaghetti.jpg",
+					sourceUrl: "https://www.recipes.example/spaghetti",
 					calories: 480,
 					protein: 18,
 					carbohydrate: 60,
