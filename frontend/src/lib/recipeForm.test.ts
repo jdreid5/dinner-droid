@@ -15,6 +15,7 @@ function values(overrides: Partial<RecipeFormValues> = {}): RecipeFormValues {
 		servings: "2",
 		cookMinutes: "20",
 		imageUrl: "",
+		sourceUrl: "",
 		tags: "weeknight, Pasta",
 		steps: ["Boil the pasta."],
 		lines: [
@@ -76,6 +77,33 @@ describe("validateRecipeForm", () => {
 		expect(result.body.tags).toEqual(["weeknight", "pasta"]);
 		expect(result.body.ingredients).toEqual(["200g spaghetti"]);
 		expect(result.body.imageUrl).toBeNull();
+		expect(result.body.sourceUrl).toBeNull();
+	});
+
+	it("keeps a valid source URL and treats a blank value as null", () => {
+		const kept = validateRecipeForm(
+			values({ sourceUrl: "  https://recipes.example/pasta  " }),
+			new Set(),
+		);
+		expect(kept.ok).toBe(true);
+		if (kept.ok) expect(kept.body.sourceUrl).toBe("https://recipes.example/pasta");
+
+		const blank = validateRecipeForm(values({ sourceUrl: "   " }), new Set());
+		expect(blank.ok).toBe(true);
+		if (blank.ok) expect(blank.body.sourceUrl).toBeNull();
+	});
+
+	it("rejects a source URL that is not a safe http or https link", () => {
+		for (const sourceUrl of [
+			"javascript:alert(1)",
+			"data:text/html,hi",
+			"https://user:pass@recipes.example/pasta",
+			`https://recipes.example/${"a".repeat(2049)}`,
+		]) {
+			const result = validateRecipeForm(values({ sourceUrl }), new Set());
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.errors.sourceUrl).toMatch(/http|characters/);
+		}
 	});
 
 	it("rejects nutrition outside the server bounds", () => {

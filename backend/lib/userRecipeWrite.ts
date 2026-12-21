@@ -31,6 +31,7 @@ import {
 	isRecipeOwner,
 	type RecipeViewer,
 } from "./recipeVisibility";
+import { isBlockedHostname } from "./safeUrl";
 
 export const USER_RECIPE_CAP = 200;
 
@@ -87,6 +88,7 @@ export type ValidatedUserRecipe = {
 	servings: number;
 	cookMinutes: number;
 	imageUrl: string | null;
+	sourceUrl: string | null;
 	steps: { n: number; body: string }[];
 	ingredientLines: IngredientLineDraft[];
 	tags: string[];
@@ -181,6 +183,50 @@ function validateHttpUrl(
 	}
 }
 
+/**
+ * Optional original-recipe link. Empty values clear the stored URL.
+ * The backend does not fetch this URL on save, so validation is syntactic:
+ * http(s) only, no credentials, length bound, and blocked host literals.
+ */
+function validateSourceUrl(
+	value: unknown,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+	if (value === undefined || value === null) {
+		return { ok: true, value: null };
+	}
+	if (typeof value !== "string") {
+		return { ok: false, error: "sourceUrl must be a string" };
+	}
+	if (/[\u0000-\u001F\u007F]/.test(value)) {
+		return { ok: false, error: "sourceUrl must be a valid http or https URL" };
+	}
+	const trimmed = value.trim();
+	if (trimmed.length === 0) {
+		return { ok: true, value: null };
+	}
+	if (trimmed.length > USER_RECIPE_LIMITS.maxUrlLength) {
+		return {
+			ok: false,
+			error: `sourceUrl must be a valid http or https URL (max ${USER_RECIPE_LIMITS.maxUrlLength} characters)`,
+		};
+	}
+	try {
+		const parsed = new URL(trimmed);
+		if (
+			(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+			parsed.hostname.length === 0 ||
+			parsed.username !== "" ||
+			parsed.password !== "" ||
+			isBlockedHostname(parsed.hostname)
+		) {
+			return { ok: false, error: "sourceUrl must be a valid http or https URL" };
+		}
+		return { ok: true, value: trimmed };
+	} catch {
+		return { ok: false, error: "sourceUrl must be a valid http or https URL" };
+	}
+}
+
 function validateRequiredInt(
 	value: unknown,
 	fieldName: string,
@@ -235,6 +281,9 @@ export function validateUserRecipeBody(body: unknown): ValidationResult<Validate
 
 	const imageRes = validateHttpUrl(body.imageUrl);
 	if (!imageRes.ok) return imageRes;
+
+	const sourceRes = validateSourceUrl(body.sourceUrl);
+	if (!sourceRes.ok) return sourceRes;
 
 	if (!Array.isArray(body.steps)) {
 		return { ok: false, error: "steps must be an array" };
@@ -349,6 +398,7 @@ export function validateUserRecipeBody(body: unknown): ValidationResult<Validate
 			servings: servingsRes.value,
 			cookMinutes: cookRes.value,
 			imageUrl: imageRes.value,
+			sourceUrl: sourceRes.value,
 			steps,
 			ingredientLines,
 			tags,
@@ -999,6 +1049,7 @@ export async function createUserRecipe(
 				ownerId: userId,
 				title: data.title,
 				imageUrl: data.imageUrl,
+				sourceUrl: data.sourceUrl,
 				servings: data.servings,
 				cookMinutes: data.cookMinutes,
 				...recipeNutritionData(data.nutrition),
@@ -1105,6 +1156,7 @@ export async function updateUserRecipe(
 			data: {
 				title: data.title,
 				imageUrl: data.imageUrl,
+				sourceUrl: data.sourceUrl,
 				servings: data.servings,
 				cookMinutes: data.cookMinutes,
 				...recipeNutritionData(data.nutrition),

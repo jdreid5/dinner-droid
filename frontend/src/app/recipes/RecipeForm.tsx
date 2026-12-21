@@ -25,6 +25,7 @@ import {
 	type NutritionInputKey,
 	type RecipeFormValues,
 } from "@/lib/recipeForm";
+import { importSourceDomain, safeSourceHref } from "@/lib/recipeImport";
 
 type RecipeFormProps = {
 	mode: "create" | "edit";
@@ -87,6 +88,7 @@ export default function RecipeForm({
 		initial?.cookMinutes == null ? "" : String(initial.cookMinutes),
 	);
 	const [imageUrl, setImageUrl] = useState(initial?.imageUrl ?? "");
+	const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "");
 	const [tags, setTags] = useState((initial?.tags ?? []).join(", "));
 	const [steps, setSteps] = useState<string[]>(() => {
 		const bodies = initial?.steps?.map((step) => step.body) ?? [];
@@ -249,6 +251,7 @@ export default function RecipeForm({
 			servings,
 			cookMinutes,
 			imageUrl,
+			sourceUrl,
 			tags,
 			steps,
 			lines,
@@ -285,6 +288,8 @@ export default function RecipeForm({
 
 	const heading = mode === "edit" ? "Edit recipe" : "New recipe";
 	const previewSrc = imagePreviewSrc(imageUrl);
+	const sourceHref = safeSourceHref(sourceUrl);
+	const sourceHost = sourceHref ? importSourceDomain(sourceHref) : null;
 
 	return (
 		<form noValidate onSubmit={onSubmit} aria-labelledby="recipe-form-heading" className="flex flex-col gap-8">
@@ -370,6 +375,41 @@ export default function RecipeForm({
 							alt="Recipe image preview"
 							className="mt-3 aspect-[4/3] w-full max-w-sm rounded-xl border border-border object-cover"
 						/>
+					) : null}
+				</div>
+				<div>
+					<label htmlFor="recipe-source" className="mb-1 block text-sm font-medium text-ink">
+						Source URL <span className="font-normal text-muted">(optional)</span>
+					</label>
+					<Input
+						id="recipe-source"
+						type="url"
+						inputMode="url"
+						value={sourceUrl}
+						onChange={(event) => setSourceUrl(event.target.value)}
+						placeholder="https://"
+						aria-invalid={errors.sourceUrl ? true : undefined}
+						aria-describedby={errors.sourceUrl ? "recipe-source-error" : undefined}
+					/>
+					<FieldError id="recipe-source-error" message={errors.sourceUrl} />
+					{sourceHref && sourceHost ? (
+						<p className="mt-2 text-sm text-muted">
+							<a
+								href={sourceHref}
+								target="_blank"
+								rel="noopener noreferrer"
+								className="font-medium text-accent underline hover:text-accent/80 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
+							>
+								View original recipe on {sourceHost}
+							</a>
+						</p>
+					) : null}
+					{sourceUrl.trim() ? (
+						<div className="mt-2">
+							<Button type="button" variant="ghost" onClick={() => setSourceUrl("")}>
+								Clear source link
+							</Button>
+						</div>
 					) : null}
 				</div>
 				<div>

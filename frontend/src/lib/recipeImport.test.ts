@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { cookMinutesFromImport, formStateFromImport, importSourceDomain, type RecipeImportDraft } from "./recipeImport";
+import { cookMinutesFromImport, formStateFromImport, importSourceDomain, safeSourceHref, type RecipeImportDraft } from "./recipeImport";
 
 function draft(overrides: Partial<RecipeImportDraft> = {}): RecipeImportDraft {
 	return {
@@ -45,6 +45,17 @@ describe("import helpers", () => {
 		expect(importSourceDomain("not a url")).toBeNull();
 	});
 
+	it("returns a safe href only for http and https source links", () => {
+		expect(safeSourceHref("https://www.recipes.example/spaghetti")).toBe(
+			"https://www.recipes.example/spaghetti",
+		);
+		expect(safeSourceHref("http://recipes.example/pasta")).toBe("http://recipes.example/pasta");
+		expect(safeSourceHref("javascript:alert(1)")).toBeNull();
+		expect(safeSourceHref("data:text/html,hi")).toBeNull();
+		expect(safeSourceHref("https://user:pass@recipes.example/pasta")).toBeNull();
+		expect(safeSourceHref(null)).toBeNull();
+	});
+
 	it("adds prep and cook into the single cook-time field", () => {
 		expect(cookMinutesFromImport(15, 20)).toBe(35);
 		expect(cookMinutesFromImport(null, 20)).toBe(20);
@@ -61,6 +72,7 @@ describe("import helpers", () => {
 			servings: 4,
 			cookMinutes: 35,
 			imageUrl: "https://cdn.example.com/spaghetti.jpg",
+			sourceUrl: "https://www.recipes.example/spaghetti",
 			calories: 480,
 			tags: ["pasta", "quick"],
 			notes: "A weeknight pasta.",

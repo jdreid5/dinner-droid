@@ -57,6 +57,7 @@ export type RecipeFormValues = {
 	servings: string;
 	cookMinutes: string;
 	imageUrl: string;
+	sourceUrl: string;
 	tags: string;
 	steps: string[];
 	lines: FormLine[];
@@ -210,6 +211,34 @@ function parseImageUrl(raw: string): { ok: true; value: string | null } | { ok: 
 	}
 }
 
+function parseSourceUrl(raw: string): { ok: true; value: string | null } | { ok: false; error: string } {
+	const trimmed = raw.trim();
+	if (!trimmed) return { ok: true, value: null };
+	if (trimmed.length > RECIPE_FORM_LIMITS.maxUrlLength) {
+		return {
+			ok: false,
+			error: `Source URL must be at most ${RECIPE_FORM_LIMITS.maxUrlLength} characters`,
+		};
+	}
+	if (/[\u0000-\u001F\u007F]/.test(trimmed)) {
+		return { ok: false, error: "Source URL must start with http:// or https://" };
+	}
+	try {
+		const parsed = new URL(trimmed);
+		if (
+			(parsed.protocol !== "http:" && parsed.protocol !== "https:") ||
+			parsed.hostname.length === 0 ||
+			parsed.username !== "" ||
+			parsed.password !== ""
+		) {
+			return { ok: false, error: "Source URL must start with http:// or https://" };
+		}
+		return { ok: true, value: trimmed };
+	} catch {
+		return { ok: false, error: "Source URL must start with http:// or https://" };
+	}
+}
+
 function ingredientPayload(line: FormLine): RecipeIngredientInput {
 	const text = line.text;
 	switch (line.resolution.kind) {
@@ -250,6 +279,9 @@ export function validateRecipeForm(
 
 	const imageUrl = parseImageUrl(values.imageUrl);
 	if (!imageUrl.ok) errors.imageUrl = imageUrl.error;
+
+	const sourceUrl = parseSourceUrl(values.sourceUrl);
+	if (!sourceUrl.ok) errors.sourceUrl = sourceUrl.error;
 
 	const steps = values.steps.map((step) => step.trim()).filter((step) => step.length > 0);
 	if (steps.length === 0) {
@@ -321,7 +353,7 @@ export function validateRecipeForm(
 		}
 	}
 
-	if (Object.keys(errors).length > 0 || !servings.ok || !cookMinutes.ok || !imageUrl.ok) {
+	if (Object.keys(errors).length > 0 || !servings.ok || !cookMinutes.ok || !imageUrl.ok || !sourceUrl.ok) {
 		return { ok: false, errors };
 	}
 
@@ -332,6 +364,7 @@ export function validateRecipeForm(
 			servings: servings.value,
 			cookMinutes: cookMinutes.value,
 			imageUrl: imageUrl.value,
+			sourceUrl: sourceUrl.value,
 			steps: steps.map((body, index) => ({ n: index + 1, body })),
 			ingredients: filledLines.map(ingredientPayload),
 			tags: uniqueTags,

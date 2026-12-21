@@ -62,6 +62,7 @@ describe("validateUserRecipeBody", () => {
 				servings: 2,
 				cookMinutes: 25,
 				imageUrl: "https://cdn.example.com/pasta.jpg",
+				sourceUrl: null,
 				steps: [
 					{ n: 1, body: "Boil the pasta." },
 					{ n: 2, body: "Toss with the sauce." },
@@ -144,6 +145,43 @@ describe("validateUserRecipeBody", () => {
 			validateUserRecipeBody(validBody({ imageUrl: "http://cdn.example.com/a.jpg" })).ok,
 		).toBe(true);
 		expect(validateUserRecipeBody(validBody({ imageUrl: undefined })).ok).toBe(true);
+	});
+
+	it("accepts a missing or blank sourceUrl as null and keeps a valid http(s) URL", () => {
+		for (const sourceUrl of [undefined, null, "", "   "]) {
+			const result = validateUserRecipeBody(validBody({ sourceUrl }));
+			expect(result.ok).toBe(true);
+			if (result.ok) expect(result.data.sourceUrl).toBeNull();
+		}
+		const https = validateUserRecipeBody(
+			validBody({ sourceUrl: "  https://recipes.example/pasta  " }),
+		);
+		expect(https.ok).toBe(true);
+		if (https.ok) expect(https.data.sourceUrl).toBe("https://recipes.example/pasta");
+		expect(
+			validateUserRecipeBody(validBody({ sourceUrl: "http://recipes.example/pasta" })).ok,
+		).toBe(true);
+	});
+
+	it("rejects unsafe, credentialed, blocked, or oversized source URLs", () => {
+		for (const sourceUrl of [
+			"javascript:alert(1)",
+			"data:text/html,hi",
+			"file:///tmp/recipe.html",
+			"ftp://recipes.example/pasta",
+			"https://user:pass@recipes.example/pasta",
+			"https://recipes.example/pasta\n",
+			"not a url",
+			"https://localhost/recipe",
+			"http://127.0.0.1/recipe",
+			"https://192.168.0.10/recipe",
+			1,
+			`https://recipes.example/${"a".repeat(USER_RECIPE_LIMITS.maxUrlLength)}`,
+		]) {
+			const result = validateUserRecipeBody(validBody({ sourceUrl }));
+			expect(result.ok).toBe(false);
+			if (!result.ok) expect(result.error).toMatch(/sourceUrl/);
+		}
 	});
 
 	it("requires one to fifty steps with unique numbers and non-empty bodies", () => {
@@ -662,6 +700,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 				.set("Cookie", ownerCookie);
 			expect(asOwner.status).toBe(200);
 			expect(asOwner.body.isOwner).toBe(true);
+			expect(asOwner.body.sourceUrl).toBeNull();
 
 			const asOther = await request(appFor())
 				.get(`/api/recipes/${recipeId}`)
@@ -805,6 +844,80 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 		} finally {
 			errorSpy.mockRestore();
 		}
+	});
+
+	it("saves, returns, updates, and clears sourceUrl on owned recipes", async () => {
+		const created = await request(appFor())
+			.post("/api/recipes")
+			.set("Cookie", ownerCookie)
+			.send(validBody({ sourceUrl: "https://recipes.example/weeknight-pasta" }));
+		expect(created.status).toBe(201);
+		expect(created.body.sourceUrl).toBe("https://recipes.example/weeknight-pasta");
+		const recipeId = created.body.id as number;
+
+		const stored = await prisma.recipe.findUniqueOrThrow({ where: { id: recipeId } });
+		expect(stored.sourceUrl).toBe("https://recipes.example/weeknight-pasta");
+
+		const detail = await request(appFor())
+			.get(`/api/recipes/${recipeId}`)
+			.set("Cookie", ownerCookie);
+		expect(detail.status).toBe(200);
+		expect(detail.body.sourceUrl).toBe("https://recipes.example/weeknight-pasta");
+
+		const updated = await request(appFor())
+			.put(`/api/recipes/${recipeId}`)
+			.set("Cookie", ownerCookie)
+			.send(validBody({ title: "Updated pasta", sourceUrl: "https://other.example/pasta" }));
+		expect(updated.status).toBe(200);
+		expect(updated.body.sourceUrl).toBe("https://other.example/pasta");
+
+		const patched = await request(appFor())
+			.patch(`/api/recipes/${recipeId}`)
+			.set("Cookie", ownerCookie)
+			.send(validBody({ title: "Cleared pasta", sourceUrl: "   " }));
+		expect(patched.status).toBe(200);
+		expect(patched.body.sourceUrl).toBeNull();
+		expect((await prisma.recipe.findUniqueOrThrow({ where: { id: recipeId } })).sourceUrl).toBeNull();
+
+		const afterClear = await request(appFor())
+			.get(`/api/recipes/${recipeId}`)
+			.set("Cookie", ownerCookie);
+		expect(afterClear.status).toBe(200);
+		expect(afterClear.body.sourceUrl).toBeNull();
+	});
+
+	it("rejects invalid sourceUrl values on create and update", async () => {
+		const created = await request(appFor())
+			.post("/api/recipes")
+			.set("Cookie", ownerCookie)
+			.send(validBody({ title: "Keep source", sourceUrl: "https://recipes.example/keep" }));
+		expect(created.status).toBe(201);
+		const recipeId = created.body.id as number;
+
+		for (const sourceUrl of [
+			"javascript:alert(1)",
+			"data:text/html,hi",
+			"https://user:secret@recipes.example/pasta",
+			`https://recipes.example/${"a".repeat(USER_RECIPE_LIMITS.maxUrlLength)}`,
+		]) {
+			const createRes = await request(appFor())
+				.post("/api/recipes")
+				.set("Cookie", ownerCookie)
+				.send(validBody({ title: "Bad source", sourceUrl }));
+			expect(createRes.status).toBe(400);
+			expect(createRes.body.error).toMatch(/sourceUrl/);
+
+			const updateRes = await request(appFor())
+				.put(`/api/recipes/${recipeId}`)
+				.set("Cookie", ownerCookie)
+				.send(validBody({ title: "Keep source", sourceUrl }));
+			expect(updateRes.status).toBe(400);
+			expect(updateRes.body.error).toMatch(/sourceUrl/);
+		}
+
+		expect((await prisma.recipe.findUniqueOrThrow({ where: { id: recipeId } })).sourceUrl).toBe(
+			"https://recipes.example/keep",
+		);
 	});
 
 	it("replaces an owned recipe with PUT and PATCH and reindexes it", async () => {
