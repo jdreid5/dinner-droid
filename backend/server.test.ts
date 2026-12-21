@@ -12,6 +12,7 @@ import {
 	MIN_RECIPE_LIMIT,
 	PLAN_ITEM_PORTIONS_ARRAY_ERROR,
 	PLAN_ITEM_PORTIONS_ERROR,
+	parsePlanWidePortions,
 	parseRecipeLimit,
 	parseSearchTerm,
 	PLACEHOLDER_FRONTEND_ORIGIN,
@@ -111,6 +112,26 @@ describe("parseRecipeLimit", () => {
 		expect(parseRecipeLimit("25")).toBe(25);
 		expect(parseRecipeLimit("100")).toBe(100);
 		expect(parseRecipeLimit("12.9")).toBe(12);
+	});
+});
+
+describe("parsePlanWidePortions", () => {
+	it("returns the default for missing, non-numeric, or below-range values", () => {
+		expect(parsePlanWidePortions(undefined)).toBe(2);
+		expect(parsePlanWidePortions("")).toBe(2);
+		expect(parsePlanWidePortions("abc")).toBe(2);
+		expect(parsePlanWidePortions("Infinity")).toBe(2);
+		expect(parsePlanWidePortions("-3")).toBe(2);
+		expect(parsePlanWidePortions("0")).toBe(2);
+		expect(parsePlanWidePortions(["4", "8"])).toBe(4);
+	});
+
+	it("accepts values from 1 and caps oversized portions at 100", () => {
+		expect(parsePlanWidePortions("1")).toBe(1);
+		expect(parsePlanWidePortions("4")).toBe(4);
+		expect(parsePlanWidePortions("1.5")).toBe(1.5);
+		expect(parsePlanWidePortions("100")).toBe(100);
+		expect(parsePlanWidePortions("1000")).toBe(100);
 	});
 });
 

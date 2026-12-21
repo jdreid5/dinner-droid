@@ -1087,13 +1087,13 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.get("/api/recipes/:id", optionalAuth, async (req: Request, res: Response) => {
 		try {
-			const id = Number(req.params.id);
-			if (isNaN(id)) {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
 				return res.status(400).json({ error: "Invalid recipe ID" });
 			}
 
 			const recipe = await prisma.recipe.findUnique({
-				where: { id: Number(id) },
+				where: { id },
 				include: recipeDetailInclude,
 			});
 
@@ -1259,9 +1259,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.get("/api/plans/:id", authenticate, async (req: Request, res: Response) => {
 		try {
-			const id = Number(req.params.id);
-
-			if (isNaN(id)) {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
 				return res.status(400).json({ error: "Invalid plan ID" });
 			}
 
@@ -1402,9 +1401,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.delete("/api/plans/:id", authenticate, async (req: Request, res: Response) => {
 		try {
-			const id = Number(req.params.id);
-
-			if (isNaN(id)) {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
 				return res.status(400).json({ error: "Invalid plan ID" });
 			}
 
@@ -1436,12 +1434,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.get("/api/plans/:id/shopping-list", authenticate, async (req: Request, res: Response) => {
 		try {
-			const id = Number(req.params.id);
-			if (isNaN(id)) {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
 				return res.status(400).json({ error: "Invalid plan ID" });
 			}
 
-			const planWidePortions = Number(req.query.portions) || 2;
+			const planWidePortions = parsePlanWidePortions(req.query.portions);
 
 			const plan = await prisma.plan.findUnique({
 				where: { id },
@@ -1515,9 +1513,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.get("/api/favourites/:recipeId", authenticate, async (req: Request, res: Response) => {
 		try {
-			const recipeId = Number(req.params.recipeId);
-
-			if (isNaN(recipeId)) {
+			const recipeId = parseRouteId(req.params.recipeId);
+			if (recipeId === null) {
 				return res.status(400).json({ error: "Invalid recipe ID" });
 			}
 
@@ -1546,9 +1543,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.post("/api/favourites", authenticate, async (req: Request, res: Response) => {
 		try {
-			const recipeId = Number(req.body?.recipeId);
-
-			if (isNaN(recipeId)) {
+			const recipeId = parsePositiveInt(req.body?.recipeId);
+			if (recipeId === null) {
 				return res.status(400).json({ error: "recipeId is required (number)" });
 			}
 
@@ -1599,9 +1595,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	app.delete("/api/favourites/:recipeId", authenticate, async (req: Request, res: Response) => {
 		try {
-			const recipeId = Number(req.params.recipeId);
-
-			if (isNaN(recipeId)) {
+			const recipeId = parseRouteId(req.params.recipeId);
+			if (recipeId === null) {
 				return res.status(400).json({ error: "Invalid recipe ID" });
 			}
 
