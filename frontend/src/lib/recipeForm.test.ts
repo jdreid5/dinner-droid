@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+	imagePreviewSrc,
 	lineNeedsChoice,
 	lineTextFromIngredient,
 	linesFromIngredients,
@@ -244,5 +245,16 @@ describe("ingredient lines", () => {
 				parsedName: "spaghetti",
 			}),
 		).toBe(false);
+	});
+});
+
+describe("imagePreviewSrc", () => {
+	it("previews http and https links and skips other values", () => {
+		expect(imagePreviewSrc("https://cdn.example.com/a.jpg")).toBe("https://cdn.example.com/a.jpg");
+		expect(imagePreviewSrc("http://cdn.example.com/a.jpg")).toBe("http://cdn.example.com/a.jpg");
+		expect(imagePreviewSrc("javascript:alert(1)")).toBeNull();
+		expect(imagePreviewSrc("https://user:pass@cdn.example.com/a.jpg")).toBeNull();
+		expect(imagePreviewSrc("not a url")).toBeNull();
+		expect(imagePreviewSrc("")).toBeNull();
 	});
 });
