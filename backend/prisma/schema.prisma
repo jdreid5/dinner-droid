@@ -92,6 +92,8 @@ model Recipe {
   title       	String
   sourceUrl   	String? // (SQLite: drop @db.VarChar)
   imageUrl		String?
+  /// Owned Tigris object key for an uploaded recipe photo. Null for linked external URLs.
+  imageKey		String?
   servings    	Int?
   cookMinutes 	Int?
   calories    	Int?
@@ -115,6 +117,7 @@ model Recipe {
 
   @@index([title])
   @@index([cookMinutes])
+  @@index([imageKey])
 }
 
 model Step {

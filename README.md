@@ -114,6 +114,11 @@ Configure the following environment variables as appropriate for your environmen
 | `TYPESENSE_API_KEY` | Admin API key for Typesense indexing and collection management (also used by the Typesense container) |
 | `TYPESENSE_SEARCH_API_KEY` | Scoped search-only API key for recipe search queries (required in production; falls back to `TYPESENSE_API_KEY` in development) |
 | `IMPORT_API_KEY` | Shared secret (`Authorization: Bearer`) required for `POST /api/import` (endpoint is disabled when unset) |
+| `BUCKET_NAME` | Fly Tigris bucket name for uploaded recipe photos. Create a **private** bucket (`fly storage create`, without `--public`) because user recipes are owner-only and photos are served through the authenticated backend. Leave unset to keep photo uploads disabled |
+| `AWS_ACCESS_KEY_ID` | Tigris access key ID from `fly storage create` |
+| `AWS_SECRET_ACCESS_KEY` | Tigris secret access key from `fly storage create` |
+| `AWS_ENDPOINT_URL_S3` | Tigris S3 endpoint, typically `https://fly.storage.tigris.dev` |
+| `AWS_REGION` | Tigris region; use `auto` when unset |
 
 ### Frontend (`frontend/.env.local` / Vercel)
 

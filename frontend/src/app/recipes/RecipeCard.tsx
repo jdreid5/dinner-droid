@@ -5,6 +5,7 @@ import { Recipe } from "../types/recipe";
 import FavouriteButton from "@/app/components/FavouriteButton";
 import AddToPlanButton from "@/app/components/AddToPlanButton";
 import { Badge } from "@/app/components/ui";
+import RecipePhoto from "@/app/components/RecipePhoto";
 
 export default function RecipeCard({ recipe }: { recipe: Recipe }) {
 	return (
@@ -14,10 +15,11 @@ export default function RecipeCard({ recipe }: { recipe: Recipe }) {
 				className="flex flex-1 flex-col rounded-xl outline-none transition-transform duration-200 focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background group-hover:-translate-y-1 motion-reduce:transition-none motion-reduce:group-hover:translate-y-0"
 			>
 				<div className="overflow-hidden rounded-xl border border-border bg-surface">
-					<img
-						src={recipe.imageUrl || ""}
+					<RecipePhoto
+						src={recipe.imageUrl}
 						alt={recipe.title}
 						className="aspect-square w-full object-cover transition-transform duration-300 group-hover:scale-105 motion-reduce:transition-none motion-reduce:group-hover:scale-100"
+						fallbackClassName="flex aspect-square w-full items-center justify-center bg-surface text-sm text-muted"
 					/>
 				</div>
 				<h2 className="mt-3 line-clamp-2 font-serif text-base font-semibold leading-snug text-ink sm:text-lg">

@@ -57,6 +57,7 @@ export type RecipeFormValues = {
 	servings: string;
 	cookMinutes: string;
 	imageUrl: string;
+	imageKey: string;
 	sourceUrl: string;
 	tags: string;
 	steps: string[];
@@ -78,11 +79,23 @@ export function emptyLine(): FormLine {
 	return { key: nextLineKey(), text: "", resolution: { kind: "auto" } };
 }
 
-/** Preview only http(s) links. Other values stay in the field and are rejected on save. */
+const RECIPE_PHOTO_PATH_REGEX =
+	/^\/api\/recipe-photos\/users\/[1-9]\d*\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/;
+
+export const RECIPE_PHOTO_MAX_BYTES = 10 * 1024 * 1024;
+
+export const RECIPE_PHOTO_ACCEPT = "image/*";
+
+export function isUploadedRecipePhotoPath(raw: string): boolean {
+	return RECIPE_PHOTO_PATH_REGEX.test(raw.trim());
+}
+
+/** Preview http(s) links and uploaded photo paths. Other values stay rejected on save. */
 export function imagePreviewSrc(raw: string): string | null {
 	const trimmed = raw.trim();
 	if (!trimmed || trimmed.length > RECIPE_FORM_LIMITS.maxUrlLength) return null;
 	if (/[\u0000-\u001F\u007F]/.test(trimmed)) return null;
+	if (isUploadedRecipePhotoPath(trimmed)) return trimmed;
 	try {
 		const parsed = new URL(trimmed);
 		if (
@@ -97,6 +110,38 @@ export function imagePreviewSrc(raw: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+export function recipePhotoFileError(file: File): string | null {
+	if (file.size > RECIPE_PHOTO_MAX_BYTES) {
+		return "Photo must be at most 10 MB";
+	}
+	const type = file.type.trim().toLowerCase();
+	const name = file.name.trim().toLowerCase();
+	const allowedTypes = new Set([
+		"image/jpeg",
+		"image/jpg",
+		"image/png",
+		"image/webp",
+		"image/heic",
+		"image/heif",
+		"image/heic-sequence",
+		"image/heif-sequence",
+	]);
+	const allowedExt = /\.(jpe?g|png|webp|heic|heif)$/i.test(name);
+	if (type && !type.startsWith("image/")) {
+		return "Choose a JPEG, PNG, or WebP photo";
+	}
+	if (type && !allowedTypes.has(type) && type !== "image/*") {
+		// iOS may supply an empty or generic type after converting HEIC.
+		if (!allowedExt && type !== "") {
+			return "Choose a JPEG, PNG, or WebP photo";
+		}
+	}
+	if (!type && name && !allowedExt) {
+		return "Choose a JPEG, PNG, or WebP photo";
+	}
+	return null;
 }
 
 /** Separator used when the write API joins original lines that share an ingredient. */
@@ -207,8 +252,20 @@ function parseImageUrl(raw: string): { ok: true; value: string | null } | { ok: 
 		}
 		return { ok: true, value: trimmed };
 	} catch {
+		if (isUploadedRecipePhotoPath(trimmed)) {
+			return { ok: true, value: trimmed };
+		}
 		return { ok: false, error: "Image URL must start with http:// or https://" };
 	}
+}
+
+function parseImageKey(raw: string): { ok: true; value: string | null } | { ok: false; error: string } {
+	const trimmed = raw.trim();
+	if (!trimmed) return { ok: true, value: null };
+	if (!/^users\/[1-9]\d*\/[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.webp$/.test(trimmed)) {
+		return { ok: false, error: "Uploaded photo is invalid" };
+	}
+	return { ok: true, value: trimmed };
 }
 
 function parseSourceUrl(raw: string): { ok: true; value: string | null } | { ok: false; error: string } {
@@ -279,6 +336,9 @@ export function validateRecipeForm(
 
 	const imageUrl = parseImageUrl(values.imageUrl);
 	if (!imageUrl.ok) errors.imageUrl = imageUrl.error;
+
+	const imageKey = parseImageKey(values.imageKey);
+	if (!imageKey.ok) errors.imageKey = imageKey.error;
 
 	const sourceUrl = parseSourceUrl(values.sourceUrl);
 	if (!sourceUrl.ok) errors.sourceUrl = sourceUrl.error;
@@ -353,7 +413,14 @@ export function validateRecipeForm(
 		}
 	}
 
-	if (Object.keys(errors).length > 0 || !servings.ok || !cookMinutes.ok || !imageUrl.ok || !sourceUrl.ok) {
+	if (
+		Object.keys(errors).length > 0 ||
+		!servings.ok ||
+		!cookMinutes.ok ||
+		!imageUrl.ok ||
+		!imageKey.ok ||
+		!sourceUrl.ok
+	) {
 		return { ok: false, errors };
 	}
 
@@ -363,7 +430,8 @@ export function validateRecipeForm(
 			title,
 			servings: servings.value,
 			cookMinutes: cookMinutes.value,
-			imageUrl: imageUrl.value,
+			imageUrl: imageKey.value ? `/api/recipe-photos/${imageKey.value}` : imageUrl.value,
+			imageKey: imageKey.value,
 			sourceUrl: sourceUrl.value,
 			steps: steps.map((body, index) => ({ n: index + 1, body })),
 			ingredients: filledLines.map(ingredientPayload),

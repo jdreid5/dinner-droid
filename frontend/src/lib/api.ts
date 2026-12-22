@@ -447,6 +447,50 @@ export async function importRecipe(url: string): Promise<RecipeImportDraft> {
 	return res.json();
 }
 
+export type RecipePhotoUpload = {
+	imageKey: string;
+	imageUrl: string;
+};
+
+export function uploadRecipePhoto(
+	file: File,
+	onProgress?: (percent: number) => void,
+): Promise<RecipePhotoUpload> {
+	return new Promise((resolve, reject) => {
+		const xhr = new XMLHttpRequest();
+		xhr.open("POST", `${getApiBase()}/api/recipes/photos`);
+		xhr.withCredentials = true;
+		xhr.upload.onprogress = (event) => {
+			if (!onProgress || !event.lengthComputable || event.total <= 0) return;
+			onProgress(Math.max(0, Math.min(100, Math.round((event.loaded / event.total) * 100))));
+		};
+		xhr.onerror = () => {
+			reject(new Error("Could not upload that photo"));
+		};
+		xhr.onload = () => {
+			const body = xhr.responseText ?? "";
+			if (xhr.status >= 200 && xhr.status < 300) {
+				try {
+					resolve(JSON.parse(body) as RecipePhotoUpload);
+				} catch {
+					reject(new Error("Could not upload that photo"));
+				}
+				return;
+			}
+			const detail = extractErrorDetail(body);
+			const fallback = "Could not upload that photo";
+			const message =
+				xhr.status === 401
+					? "Please log in to continue."
+					: (detail ?? friendlyMessageForStatus(xhr.status, fallback, detail));
+			reject(new ApiError(message, xhr.status, xhr.statusText, body));
+		};
+		const data = new FormData();
+		data.append("photo", file);
+		xhr.send(data);
+	});
+}
+
 export async function createRecipe(body: RecipeWriteBody): Promise<Recipe> {
 	const res = await fetch(`${getApiBase()}/api/recipes`, {
 		method: "POST",

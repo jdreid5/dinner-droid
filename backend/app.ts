@@ -63,6 +63,25 @@ import {
 	RECIPE_IMPORT_MESSAGES,
 } from "./lib/recipeImport";
 import type { SafeFetchOptions } from "./lib/safeFetch";
+import multer from "multer";
+import {
+	createRecipePhotoKey,
+	parseRecipePhotoKey,
+	recipePhotoUrl,
+	RECIPE_PHOTO_CONTENT_TYPE,
+	RECIPE_PHOTO_MAX_BYTES,
+} from "./lib/recipePhotoKeys";
+import {
+	processRecipePhoto,
+	RecipePhotoValidationError,
+	RECIPE_PHOTO_MISSING_ERROR,
+	RECIPE_PHOTO_TOO_LARGE_ERROR,
+} from "./lib/recipePhotoProcess";
+import {
+	createTigrisPhotoStorage,
+	PHOTO_STORAGE_UNCONFIGURED_ERROR,
+	type PhotoStorage,
+} from "./lib/recipePhotoStorage";
 
 export const GENERIC_SERVER_ERROR = "Internal server error";
 export const SIGNUP_ACCEPTED_MESSAGE =
@@ -96,6 +115,8 @@ export const DEFAULT_INGREDIENT_SEARCH_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_INGREDIENT_SEARCH_MAX = 60;
 export const DEFAULT_RECIPE_IMPORT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const DEFAULT_RECIPE_IMPORT_MAX = 20;
+export const DEFAULT_RECIPE_PHOTO_WINDOW_MS = 60 * 60 * 1000; // 1 hour
+export const DEFAULT_RECIPE_PHOTO_MAX = 20;
 export const DEFAULT_PLAN_WIDE_PORTIONS = 2;
 export const MAX_INGREDIENT_ID_FILTER = 200;
 
@@ -131,6 +152,11 @@ export type RecipeImportRateLimitOptions = {
 	max?: number;
 };
 
+export type RecipePhotoRateLimitOptions = {
+	windowMs?: number;
+	max?: number;
+};
+
 export type RecipeWriteOptions = UserRecipeWriteHooks & {
 	indexRecipe?: (prisma: PrismaClient, recipeId: number) => Promise<void>;
 	deleteUserPhotoFiles?: (files: UserPhotoFileRef[]) => Promise<void>;
@@ -157,10 +183,12 @@ export type CreateAppOptions = {
 	recipeWriteRateLimit?: RecipeWriteRateLimitOptions;
 	ingredientSearchRateLimit?: IngredientSearchRateLimitOptions;
 	recipeImportRateLimit?: RecipeImportRateLimitOptions;
+	recipePhotoRateLimit?: RecipePhotoRateLimitOptions;
 	/** Test seam. Replaces DNS and the socket for POST /api/recipes/import. */
 	recipeImportFetch?: SafeFetchOptions;
 	recipeWrites?: RecipeWriteOptions;
 	accountDeletion?: AccountDeletionOptions;
+	photoStorage?: PhotoStorage;
 };
 
 export function resolveFrontendOrigin(env: NodeJS.ProcessEnv = process.env): string {
@@ -613,6 +641,7 @@ type RecipeDetailRecord = {
 	title: string;
 	sourceUrl: string | null;
 	imageUrl: string | null;
+	imageKey: string | null;
 	servings: number | null;
 	cookMinutes: number | null;
 	calories: number | null;
@@ -662,7 +691,8 @@ function serializeRecipeDetail(recipe: RecipeDetailRecord, viewer: RecipeViewer 
 		isOwner: isRecipeOwner(viewer, recipe),
 		title: recipe.title,
 		sourceUrl: recipe.sourceUrl,
-		imageUrl: recipe.imageUrl,
+		imageUrl: recipe.imageKey ? recipePhotoUrl(recipe.imageKey) : recipe.imageUrl,
+		imageKey: recipe.imageKey,
 		servings: recipe.servings,
 		cookMinutes: recipe.cookMinutes,
 		calories: recipe.calories,
@@ -1018,9 +1048,27 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		message: { error: RECIPE_IMPORT_MESSAGES.rateLimit },
 	});
 
+	const recipePhotoLimiter = rateLimit({
+		windowMs: options.recipePhotoRateLimit?.windowMs ?? DEFAULT_RECIPE_PHOTO_WINDOW_MS,
+		limit: options.recipePhotoRateLimit?.max ?? DEFAULT_RECIPE_PHOTO_MAX,
+		standardHeaders: "draft-8",
+		legacyHeaders: false,
+		keyGenerator: recipeWriteRateLimitKey,
+		message: { error: "Too many photo uploads. Please try again later." },
+	});
+
+	const photoStorage = options.photoStorage ?? createTigrisPhotoStorage(env);
+	const photoUpload = multer({
+		storage: multer.memoryStorage(),
+		limits: { fileSize: RECIPE_PHOTO_MAX_BYTES, files: 1 },
+	});
+
 	const recipeWriteHooks = (): UserRecipeWriteHooks => {
 		const beforeCommit = options.recipeWrites?.beforeCommit;
-		return beforeCommit ? { beforeCommit } : {};
+		return {
+			photoStorage,
+			...(beforeCommit ? { beforeCommit } : {}),
+		};
 	};
 
 	const indexSavedRecipe = async (recipeId: number): Promise<void> => {
@@ -1036,7 +1084,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		files: UserPhotoFileRef[],
 	): Promise<void> => {
 		try {
-			await (options.recipeWrites?.deleteUserPhotoFiles ?? deleteUserPhotoFiles)(files);
+			await (options.recipeWrites?.deleteUserPhotoFiles ??
+				((photoFiles) => deleteUserPhotoFiles(photoFiles, photoStorage)))(files);
 		} catch (err: unknown) {
 			console.error(`[recipe photos ${recipeId}]`, err);
 		}
@@ -1125,6 +1174,82 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		}
 		return res.status(statusCode).json(serializeRecipeDetail(recipe, viewer));
 	};
+
+	app.post(
+		"/api/recipes/photos",
+		authenticate,
+		recipePhotoLimiter,
+		(req: Request, res: Response, next: NextFunction) => {
+			photoUpload.single("photo")(req, res, (err: unknown) => {
+				if (!err) {
+					next();
+					return;
+				}
+				if (err instanceof multer.MulterError && err.code === "LIMIT_FILE_SIZE") {
+					res.status(400).json({ error: RECIPE_PHOTO_TOO_LARGE_ERROR });
+					return;
+				}
+				res.status(400).json({ error: RECIPE_PHOTO_MISSING_ERROR });
+			});
+		},
+		async (req: Request, res: Response) => {
+			try {
+				if (!photoStorage.isConfigured()) {
+					return res.status(503).json({ error: PHOTO_STORAGE_UNCONFIGURED_ERROR });
+				}
+				const file = req.file;
+				if (!file?.buffer) {
+					return res.status(400).json({ error: RECIPE_PHOTO_MISSING_ERROR });
+				}
+				const processed = await processRecipePhoto(file.buffer);
+				const imageKey = createRecipePhotoKey(req.auth!.user.id);
+				await photoStorage.put(imageKey, processed, RECIPE_PHOTO_CONTENT_TYPE);
+				return res.status(201).json({
+					imageKey,
+					imageUrl: recipePhotoUrl(imageKey),
+				});
+			} catch (err: unknown) {
+				if (err instanceof RecipePhotoValidationError) {
+					return res.status(400).json({ error: err.message });
+				}
+				return sendServerError(res, err, "POST /api/recipes/photos", true);
+			}
+		},
+	);
+
+	app.get("/api/recipe-photos/*photoPath", optionalAuth, async (req: Request, res: Response) => {
+		try {
+			const rawPath = req.params.photoPath;
+			const joined = Array.isArray(rawPath) ? rawPath.join("/") : rawPath;
+			const imageKey = parseRecipePhotoKey(joined);
+			if (!imageKey) {
+				return res.status(404).json({ error: "Photo not found" });
+			}
+			if (!photoStorage.isConfigured()) {
+				return res.status(503).json({ error: PHOTO_STORAGE_UNCONFIGURED_ERROR });
+			}
+
+			const recipe = await prisma.recipe.findFirst({
+				where: { imageKey },
+				select: { ownerId: true },
+			});
+			if (!recipe || !canViewRecipe(recipeViewer(req), recipe, builtinRecipeAllowlist)) {
+				return res.status(404).json({ error: "Photo not found" });
+			}
+
+			const stored = await photoStorage.get(imageKey);
+			if (!stored) {
+				return res.status(404).json({ error: "Photo not found" });
+			}
+
+			res.setHeader("Content-Type", stored.contentType || RECIPE_PHOTO_CONTENT_TYPE);
+			res.setHeader("Cache-Control", "private, max-age=3600");
+			res.setHeader("X-Content-Type-Options", "nosniff");
+			return res.send(stored.body);
+		} catch (err: unknown) {
+			return sendServerError(res, err, "GET /api/recipe-photos", true);
+		}
+	});
 
 	// Read-only. The draft is not saved; the form posts it through POST /api/recipes.
 	app.post(
@@ -2051,7 +2176,8 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			// Photo files and search documents are removed only after the
 			// transaction commits. A failure here cannot put the account back.
 			try {
-				await (deletion?.deleteUserPhotoFiles ?? deleteUserPhotoFiles)(result.photoFiles);
+				await (deletion?.deleteUserPhotoFiles ??
+					((photoFiles) => deleteUserPhotoFiles(photoFiles, photoStorage)))(result.photoFiles);
 			} catch (photoErr: unknown) {
 				console.error("[DELETE /api/account] Failed to delete photo files", photoErr);
 			}

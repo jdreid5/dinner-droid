@@ -15,6 +15,7 @@ function values(overrides: Partial<RecipeFormValues> = {}): RecipeFormValues {
 		servings: "2",
 		cookMinutes: "20",
 		imageUrl: "",
+		imageKey: "",
 		sourceUrl: "",
 		tags: "weeknight, Pasta",
 		steps: ["Boil the pasta."],
@@ -178,6 +179,21 @@ describe("validateRecipeForm", () => {
 		const result = validateRecipeForm(values({ imageUrl: "ftp://example.com/a.jpg" }), new Set());
 		expect(result.ok).toBe(false);
 		if (!result.ok) expect(result.errors.imageUrl).toMatch(/http/);
+	});
+
+	it("keeps an uploaded photo path and key", () => {
+		const imageKey = "users/1/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.webp";
+		const result = validateRecipeForm(
+			values({
+				imageKey,
+				imageUrl: `/api/recipe-photos/${imageKey}`,
+			}),
+			new Set(),
+		);
+		expect(result.ok).toBe(true);
+		if (!result.ok) return;
+		expect(result.body.imageKey).toBe(imageKey);
+		expect(result.body.imageUrl).toBe(`/api/recipe-photos/${imageKey}`);
 	});
 });
 

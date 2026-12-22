@@ -32,6 +32,17 @@ import {
 	type RecipeViewer,
 } from "./recipeVisibility";
 import { isBlockedHostname } from "./safeUrl";
+import {
+	isRecipePhotoPath,
+	parseRecipePhotoKey,
+	recipePhotoKeyFromUrl,
+	recipePhotoOwnedBy,
+	recipePhotoUrl,
+} from "./recipePhotoKeys";
+import {
+	PHOTO_STORAGE_UNCONFIGURED_ERROR,
+	type PhotoStorage,
+} from "./recipePhotoStorage";
 
 export const USER_RECIPE_CAP = 200;
 
@@ -88,6 +99,7 @@ export type ValidatedUserRecipe = {
 	servings: number;
 	cookMinutes: number;
 	imageUrl: string | null;
+	imageKey: string | null;
 	sourceUrl: string | null;
 	steps: { n: number; body: string }[];
 	ingredientLines: IngredientLineDraft[];
@@ -116,11 +128,12 @@ export type AffectedPlan = {
 
 export type UserRecipeWriteHooks = {
 	beforeCommit?: () => Promise<void> | void;
+	photoStorage?: PhotoStorage;
 };
 
 export type UserRecipeWriteFailure = {
 	ok: false;
-	status: 400 | 403 | 404 | 409;
+	status: 400 | 403 | 404 | 409 | 503;
 	error: string;
 	unmatched?: UnmatchedIngredientLine[];
 	plans?: AffectedPlan[];
@@ -167,6 +180,9 @@ function validateHttpUrl(
 			error: `imageUrl must be a valid http or https URL (max ${USER_RECIPE_LIMITS.maxUrlLength} characters)`,
 		};
 	}
+	if (isRecipePhotoPath(trimmed)) {
+		return { ok: true, value: trimmed };
+	}
 	try {
 		const parsed = new URL(trimmed);
 		if (
@@ -181,6 +197,19 @@ function validateHttpUrl(
 	} catch {
 		return { ok: false, error: "imageUrl must be a valid http or https URL" };
 	}
+}
+
+function validateImageKey(
+	value: unknown,
+): { ok: true; value: string | null } | { ok: false; error: string } {
+	if (value === undefined || value === null || value === "") {
+		return { ok: true, value: null };
+	}
+	const parsed = parseRecipePhotoKey(value);
+	if (!parsed) {
+		return { ok: false, error: "imageKey must be a photo uploaded by this account" };
+	}
+	return { ok: true, value: parsed };
 }
 
 /**
@@ -281,6 +310,9 @@ export function validateUserRecipeBody(body: unknown): ValidationResult<Validate
 
 	const imageRes = validateHttpUrl(body.imageUrl);
 	if (!imageRes.ok) return imageRes;
+
+	const imageKeyRes = validateImageKey(body.imageKey);
+	if (!imageKeyRes.ok) return imageKeyRes;
 
 	const sourceRes = validateSourceUrl(body.sourceUrl);
 	if (!sourceRes.ok) return sourceRes;
@@ -398,6 +430,7 @@ export function validateUserRecipeBody(body: unknown): ValidationResult<Validate
 			servings: servingsRes.value,
 			cookMinutes: cookRes.value,
 			imageUrl: imageRes.value,
+			imageKey: imageKeyRes.value,
 			sourceUrl: sourceRes.value,
 			steps,
 			ingredientLines,
@@ -728,12 +761,65 @@ function removedPhotoFiles(
 		steps: ReadonlyArray<{ imageUrl: string | null }>;
 	},
 	nextImageUrl: string | null,
+	nextImageKey: string | null,
 ): UserPhotoFileRef[] {
 	const kept = new Set<string>();
 	if (nextImageUrl) kept.add(`recipe:${nextImageUrl}`);
-	return collectRecipePhotoFiles(userId, [before]).filter(
-		(file) => !kept.has(`${file.source}:${file.imageUrl}`),
-	);
+	if (nextImageKey) kept.add(`recipe-key:${nextImageKey}`);
+	return collectRecipePhotoFiles(userId, [before]).filter((file) => {
+		if (file.source !== "recipe") return true;
+		if (file.imageKey && kept.has(`recipe-key:${file.imageKey}`)) return false;
+		return !kept.has(`${file.source}:${file.imageUrl}`);
+	});
+}
+
+export const RECIPE_PHOTO_OWNER_ERROR = "You can only attach a photo you uploaded.";
+export const RECIPE_PHOTO_MISSING_OBJECT_ERROR = "Uploaded photo was not found";
+export const RECIPE_PHOTO_IN_USE_ERROR = "That photo is already attached to another recipe.";
+
+async function resolveOwnedRecipePhoto(
+	tx: Prisma.TransactionClient,
+	userId: number,
+	recipeId: number | null,
+	imageKey: string | null,
+	imageUrl: string | null,
+	storage: PhotoStorage | undefined,
+): Promise<
+	| { ok: true; imageKey: string | null; imageUrl: string | null }
+	| UserRecipeWriteFailure
+> {
+	const keyFromUrl = imageUrl ? recipePhotoKeyFromUrl(imageUrl) : null;
+	const resolvedKey = imageKey ?? keyFromUrl;
+
+	if (!resolvedKey) {
+		if (imageUrl && isRecipePhotoPath(imageUrl)) {
+			return { ok: false, status: 400, error: "imageUrl must be a valid http or https URL" };
+		}
+		return { ok: true, imageKey: null, imageUrl };
+	}
+
+	if (imageKey && keyFromUrl && imageKey !== keyFromUrl) {
+		return { ok: false, status: 400, error: RECIPE_PHOTO_OWNER_ERROR };
+	}
+	if (!recipePhotoOwnedBy(resolvedKey, userId)) {
+		return { ok: false, status: 403, error: RECIPE_PHOTO_OWNER_ERROR };
+	}
+	if (!storage?.isConfigured()) {
+		return { ok: false, status: 503, error: PHOTO_STORAGE_UNCONFIGURED_ERROR };
+	}
+	if (!(await storage.exists(resolvedKey))) {
+		return { ok: false, status: 400, error: RECIPE_PHOTO_MISSING_OBJECT_ERROR };
+	}
+
+	const attached = await tx.recipe.findFirst({
+		where: { imageKey: resolvedKey },
+		select: { id: true },
+	});
+	if (attached && attached.id !== recipeId) {
+		return { ok: false, status: 400, error: RECIPE_PHOTO_IN_USE_ERROR };
+	}
+
+	return { ok: true, imageKey: resolvedKey, imageUrl: recipePhotoUrl(resolvedKey) };
 }
 
 type PlannedPrivateLine = {
@@ -1043,12 +1129,22 @@ export async function createUserRecipe(
 		}
 
 		const privateIngredients = await materialisePrivateIngredients(tx, userId, planned.plan);
+		const photo = await resolveOwnedRecipePhoto(
+			tx,
+			userId,
+			null,
+			data.imageKey,
+			data.imageUrl,
+			hooks.photoStorage,
+		);
+		if (!photo.ok) return photo;
 		const tagIds = await upsertTags(tx, data.tags);
 		const recipe = await tx.recipe.create({
 			data: {
 				ownerId: userId,
 				title: data.title,
-				imageUrl: data.imageUrl,
+				imageUrl: photo.imageUrl,
+				imageKey: photo.imageKey,
 				sourceUrl: data.sourceUrl,
 				servings: data.servings,
 				cookMinutes: data.cookMinutes,
@@ -1091,6 +1187,7 @@ async function loadEditableRecipe(tx: Prisma.TransactionClient, recipeId: number
 			id: true,
 			ownerId: true,
 			imageUrl: true,
+			imageKey: true,
 			steps: {
 				orderBy: { n: "asc" },
 				select: { imageUrl: true },
@@ -1144,7 +1241,16 @@ export async function updateUserRecipe(
 			viewer.id,
 			planned.plan,
 		);
-		const removed = removedPhotoFiles(viewer.id, existing, data.imageUrl);
+		const photo = await resolveOwnedRecipePhoto(
+			tx,
+			viewer.id,
+			recipeId,
+			data.imageKey,
+			data.imageUrl,
+			hooks.photoStorage,
+		);
+		if (!photo.ok) return photo;
+		const removed = removedPhotoFiles(viewer.id, existing, photo.imageUrl, photo.imageKey);
 		const tagIds = await upsertTags(tx, data.tags);
 
 		await tx.step.deleteMany({ where: { recipeId } });
@@ -1155,7 +1261,8 @@ export async function updateUserRecipe(
 			where: { id: recipeId },
 			data: {
 				title: data.title,
-				imageUrl: data.imageUrl,
+				imageUrl: photo.imageUrl,
+				imageKey: photo.imageKey,
 				sourceUrl: data.sourceUrl,
 				servings: data.servings,
 				cookMinutes: data.cookMinutes,

@@ -9,6 +9,7 @@ import { Badge, PageContainer, SectionHeading } from "@/app/components/ui";
 import Link from "next/link";
 import RecipeDeleteButton from "../RecipeDeleteButton";
 import { importSourceDomain, safeSourceHref } from "@/lib/recipeImport";
+import RecipePhoto from "@/app/components/RecipePhoto";
 
 function formatStepBody(body: string) {
 	return body.charAt(0) + body.slice(1).replace(/([A-Z])/g, "$1");
@@ -24,18 +25,11 @@ export default async function RecipePage({ params }: { params: Promise<{ id: str
 		<PageContainer>
 			<PortionProvider key={recipe.id} servings={recipe.servings}>
 				<div className="mb-10 grid gap-6 md:grid-cols-2 md:gap-8">
-					{recipe.imageUrl ? (
-						<img
-							src={recipe.imageUrl}
-							alt={`aerial photo of ${recipe.title}`}
-							className="w-full rounded-xl border border-border object-cover aspect-[4/3]"
-						/>
-					) : (
-						<div
-							aria-hidden="true"
-							className="aspect-[4/3] w-full rounded-xl border border-border bg-surface"
-						/>
-					)}
+					<RecipePhoto
+						src={recipe.imageUrl}
+						alt={`aerial photo of ${recipe.title}`}
+						className="w-full rounded-xl border border-border object-cover aspect-[4/3]"
+					/>
 					<div className="flex flex-col justify-center">
 						<SectionHeading className="mb-3 text-accent">Recipe</SectionHeading>
 						<h1 className="text-3xl font-semibold tracking-tight text-ink sm:text-4xl">

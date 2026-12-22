@@ -30,6 +30,7 @@ export type Recipe = {
 	title: string;
 	sourceUrl?: string | null;
 	imageUrl?: string | null;
+	imageKey?: string | null;
 	tags?: string[];
 	servings?: number | null;
 	cookMinutes?: number | null;
@@ -123,6 +124,7 @@ export type RecipeWriteBody = {
 	servings: number;
 	cookMinutes: number;
 	imageUrl: string | null;
+	imageKey: string | null;
 	sourceUrl: string | null;
 	steps: { n: number; body: string }[];
 	ingredients: RecipeIngredientInput[];
