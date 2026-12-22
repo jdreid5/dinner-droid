@@ -1128,7 +1128,6 @@ export async function createUserRecipe(
 			return { ok: false, status: 409, error: USER_RECIPE_CAP_ERROR };
 		}
 
-		const privateIngredients = await materialisePrivateIngredients(tx, userId, planned.plan);
 		const photo = await resolveOwnedRecipePhoto(
 			tx,
 			userId,
@@ -1138,6 +1137,7 @@ export async function createUserRecipe(
 			hooks.photoStorage,
 		);
 		if (!photo.ok) return photo;
+		const privateIngredients = await materialisePrivateIngredients(tx, userId, planned.plan);
 		const tagIds = await upsertTags(tx, data.tags);
 		const recipe = await tx.recipe.create({
 			data: {
@@ -1236,11 +1236,6 @@ export async function updateUserRecipe(
 			where: { recipeId },
 			select: { userIngredientId: true },
 		});
-		const privateIngredients = await materialisePrivateIngredients(
-			tx,
-			viewer.id,
-			planned.plan,
-		);
 		const photo = await resolveOwnedRecipePhoto(
 			tx,
 			viewer.id,
@@ -1250,6 +1245,11 @@ export async function updateUserRecipe(
 			hooks.photoStorage,
 		);
 		if (!photo.ok) return photo;
+		const privateIngredients = await materialisePrivateIngredients(
+			tx,
+			viewer.id,
+			planned.plan,
+		);
 		const removed = removedPhotoFiles(viewer.id, existing, photo.imageUrl, photo.imageKey);
 		const tagIds = await upsertTags(tx, data.tags);
 

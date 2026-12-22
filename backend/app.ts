@@ -31,6 +31,8 @@ import {
 	deleteUserRecipe,
 	isRecipeDeleteConfirmed,
 	RECIPE_NOT_FOUND_ERROR,
+	RECIPE_PHOTO_IN_USE_ERROR,
+	RECIPE_PHOTO_OWNER_ERROR,
 	updateUserRecipe,
 	type UserRecipeWriteFailure,
 	type UserRecipeWriteHooks,
@@ -40,6 +42,7 @@ import {
 	parseAccountDeletionConfirmation,
 } from "./lib/deleteUserAccount";
 import {
+	deleteOwnedPhotoPrefix,
 	deleteUserPhotoFiles,
 	type UserPhotoFileRef,
 } from "./lib/deleteUserPhotos";
@@ -67,6 +70,7 @@ import multer from "multer";
 import {
 	createRecipePhotoKey,
 	parseRecipePhotoKey,
+	recipePhotoOwnedBy,
 	recipePhotoUrl,
 	RECIPE_PHOTO_CONTENT_TYPE,
 	RECIPE_PHOTO_MAX_BYTES,
@@ -1217,6 +1221,34 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		},
 	);
 
+	app.delete("/api/recipes/photos", authenticate, async (req: Request, res: Response) => {
+		try {
+			const imageKey = parseRecipePhotoKey(
+				req.body && typeof req.body === "object" ? (req.body as { imageKey?: unknown }).imageKey : undefined,
+			);
+			if (!imageKey) {
+				return res.status(400).json({ error: "imageKey must be a photo uploaded by this account" });
+			}
+			if (!recipePhotoOwnedBy(imageKey, req.auth!.user.id)) {
+				return res.status(403).json({ error: RECIPE_PHOTO_OWNER_ERROR });
+			}
+			if (!photoStorage.isConfigured()) {
+				return res.status(503).json({ error: PHOTO_STORAGE_UNCONFIGURED_ERROR });
+			}
+			const attached = await prisma.recipe.findFirst({
+				where: { imageKey },
+				select: { id: true },
+			});
+			if (attached) {
+				return res.status(400).json({ error: RECIPE_PHOTO_IN_USE_ERROR });
+			}
+			await photoStorage.delete(imageKey);
+			return res.json({ ok: true });
+		} catch (err: unknown) {
+			return sendServerError(res, err, "DELETE /api/recipes/photos", true);
+		}
+	});
+
 	app.get("/api/recipe-photos/*photoPath", optionalAuth, async (req: Request, res: Response) => {
 		try {
 			const rawPath = req.params.photoPath;
@@ -2178,6 +2210,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			try {
 				await (deletion?.deleteUserPhotoFiles ??
 					((photoFiles) => deleteUserPhotoFiles(photoFiles, photoStorage)))(result.photoFiles);
+				await deleteOwnedPhotoPrefix(result.userId, photoStorage);
 			} catch (photoErr: unknown) {
 				console.error("[DELETE /api/account] Failed to delete photo files", photoErr);
 			}

@@ -491,6 +491,18 @@ export function uploadRecipePhoto(
 	});
 }
 
+export async function deleteRecipePhoto(imageKey: string): Promise<void> {
+	const res = await fetch(`${getApiBase()}/api/recipes/photos`, {
+		method: "DELETE",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		credentials: "include",
+		body: JSON.stringify({ imageKey }),
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not remove that photo");
+	}
+}
+
 export async function createRecipe(body: RecipeWriteBody): Promise<Recipe> {
 	const res = await fetch(`${getApiBase()}/api/recipes`, {
 		method: "POST",

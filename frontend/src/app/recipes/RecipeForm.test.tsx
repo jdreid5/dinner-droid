@@ -24,6 +24,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 		createRecipe: vi.fn(),
 		updateRecipe: vi.fn(),
 		uploadRecipePhoto: vi.fn(),
+		deleteRecipePhoto: vi.fn(),
 	};
 });
 
@@ -61,6 +62,8 @@ describe("RecipeForm", () => {
 		vi.mocked(api.createRecipe).mockReset();
 		vi.mocked(api.updateRecipe).mockReset();
 		vi.mocked(api.uploadRecipePhoto).mockReset();
+		vi.mocked(api.deleteRecipePhoto).mockReset();
+		vi.mocked(api.deleteRecipePhoto).mockResolvedValue(undefined);
 		vi.mocked(api.createRecipe).mockResolvedValue({ id: 42, title: "Dragonfruit salad" });
 		Object.defineProperty(URL, "createObjectURL", {
 			configurable: true,
@@ -417,6 +420,9 @@ describe("RecipeForm", () => {
 		await user.click(screen.getByRole("button", { name: "Remove photo" }));
 		expect(screen.getByRole("img", { name: "No photo" })).toBeInTheDocument();
 		expect(screen.queryByRole("button", { name: "Remove photo" })).not.toBeInTheDocument();
+		expect(api.deleteRecipePhoto).toHaveBeenCalledWith(
+			"users/1/bbbbbbbb-cccc-4ddd-8eee-ffffffffffff.webp",
+		);
 	});
 
 	it("shows upload errors and still allows an external image URL", async () => {

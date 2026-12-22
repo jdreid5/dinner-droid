@@ -7,6 +7,7 @@ import { Button, Input, SectionHeading, Textarea } from "@/app/components/ui";
 import {
 	ApiError,
 	createRecipe,
+	deleteRecipePhoto,
 	getUserFacingErrorMessage,
 	parseIngredientLines,
 	searchIngredients,
@@ -96,6 +97,7 @@ export default function RecipeForm({
 		initial?.imageKey ? "" : (initial?.imageUrl ?? ""),
 	);
 	const [imageKey, setImageKey] = useState(initial?.imageKey ?? "");
+	const [unsavedUploadKey, setUnsavedUploadKey] = useState("");
 	const [uploadedPreview, setUploadedPreview] = useState(
 		initial?.imageKey ? (initial.imageUrl ?? "") : "",
 	);
@@ -329,10 +331,15 @@ export default function RecipeForm({
 		setUploadProgress(0);
 		try {
 			const uploaded = await uploadRecipePhoto(file, setUploadProgress);
+			const previousUnsaved = unsavedUploadKey;
 			setImageKey(uploaded.imageKey);
+			setUnsavedUploadKey(uploaded.imageKey);
 			setUploadedPreview(uploaded.imageUrl);
 			setImageUrl("");
 			setUploadProgress(null);
+			if (previousUnsaved && previousUnsaved !== uploaded.imageKey) {
+				void deleteRecipePhoto(previousUnsaved).catch(() => undefined);
+			}
 		} catch (error) {
 			setUploadError(getUserFacingErrorMessage(error, "Could not upload that photo"));
 			setUploadProgress(null);
@@ -343,7 +350,15 @@ export default function RecipeForm({
 		}
 	}
 
+	function discardUnsavedUpload() {
+		if (!unsavedUploadKey) return;
+		const key = unsavedUploadKey;
+		setUnsavedUploadKey("");
+		void deleteRecipePhoto(key).catch(() => undefined);
+	}
+
 	function clearPhoto() {
+		discardUnsavedUpload();
 		setImageKey("");
 		setUploadedPreview("");
 		setImageUrl("");
@@ -483,6 +498,7 @@ export default function RecipeForm({
 							inputMode="url"
 							value={imageKey ? "" : imageUrl}
 							onChange={(event) => {
+								discardUnsavedUpload();
 								setImageKey("");
 								setUploadedPreview("");
 								setLocalPreview((current) => {

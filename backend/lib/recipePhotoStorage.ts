@@ -2,6 +2,7 @@ import {
 	DeleteObjectCommand,
 	GetObjectCommand,
 	HeadObjectCommand,
+	ListObjectsV2Command,
 	PutObjectCommand,
 	S3Client,
 } from "@aws-sdk/client-s3";
@@ -20,6 +21,7 @@ export type PhotoStorage = {
 	get(key: string): Promise<StoredRecipePhoto | null>;
 	exists(key: string): Promise<boolean>;
 	delete(key: string): Promise<void>;
+	list(prefix: string): Promise<string[]>;
 };
 
 export type TigrisEnv = {
@@ -144,6 +146,24 @@ export function createTigrisPhotoStorage(env: NodeJS.ProcessEnv = process.env): 
 				}),
 			);
 		},
+		async list(prefix) {
+			const keys: string[] = [];
+			let continuationToken: string | undefined;
+			do {
+				const result = await client.send(
+					new ListObjectsV2Command({
+						Bucket: config.bucket,
+						Prefix: prefix,
+						ContinuationToken: continuationToken,
+					}),
+				);
+				for (const object of result.Contents ?? []) {
+					if (object.Key) keys.push(object.Key);
+				}
+				continuationToken = result.IsTruncated ? result.NextContinuationToken : undefined;
+			} while (continuationToken);
+			return keys;
+		},
 	};
 }
 
@@ -161,6 +181,9 @@ export function createUnconfiguredPhotoStorage(): PhotoStorage {
 		},
 		async delete() {
 			return;
+		},
+		async list() {
+			return [];
 		},
 	};
 }
@@ -187,6 +210,9 @@ export function createMemoryPhotoStorage(
 		},
 		async delete(key) {
 			objects.delete(key);
+		},
+		async list(prefix) {
+			return [...objects.keys()].filter((key) => key.startsWith(prefix));
 		},
 	};
 }

@@ -285,6 +285,66 @@ describe("recipe photo uploads (SQLite)", () => {
 		expect(hijackUrl.status).toBe(403);
 	});
 
+	it("does not keep a new private ingredient when photo validation fails", async () => {
+		ownerCookie = ownerCookie || (await login("photo-owner@example.com"));
+		const failed = await request(appFor())
+			.post("/api/recipes")
+			.set("Cookie", ownerCookie)
+			.send(
+				recipeBody({
+					title: "Failed photo save",
+					imageKey: `users/${ownerId}/aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee.webp`,
+					ingredients: [{ line: "1 tsp orphan spice", createPrivateName: "Orphan spice" }],
+				}),
+			);
+		expect(failed.status).toBe(400);
+		expect(
+			await prisma.userIngredient.findFirst({
+				where: { ownerId: ownerId, name: "Orphan spice" },
+			}),
+		).toBeNull();
+	});
+
+	it("deletes an unattached upload and refuses to delete an attached photo", async () => {
+		ownerCookie = ownerCookie || (await login("photo-owner@example.com"));
+		otherCookie = otherCookie || (await login("photo-other@example.com"));
+		const uploaded = await request(appFor())
+			.post("/api/recipes/photos")
+			.set("Cookie", ownerCookie)
+			.attach("photo", await jpegBytes(), { filename: "loose.jpg", contentType: "image/jpeg" });
+		expect(uploaded.status).toBe(201);
+
+		const stolen = await request(appFor())
+			.delete("/api/recipes/photos")
+			.set("Cookie", otherCookie)
+			.send({ imageKey: uploaded.body.imageKey });
+		expect(stolen.status).toBe(403);
+		expect(storage.objects.has(uploaded.body.imageKey)).toBe(true);
+
+		const removed = await request(appFor())
+			.delete("/api/recipes/photos")
+			.set("Cookie", ownerCookie)
+			.send({ imageKey: uploaded.body.imageKey });
+		expect(removed.status).toBe(200);
+		expect(storage.objects.has(uploaded.body.imageKey)).toBe(false);
+
+		const attachedUpload = await request(appFor())
+			.post("/api/recipes/photos")
+			.set("Cookie", ownerCookie)
+			.attach("photo", await jpegBytes(), { filename: "kept.jpg", contentType: "image/jpeg" });
+		const created = await request(appFor())
+			.post("/api/recipes")
+			.set("Cookie", ownerCookie)
+			.send(recipeBody({ title: "Attached photo", imageKey: attachedUpload.body.imageKey }));
+		expect(created.status).toBe(201);
+		const blocked = await request(appFor())
+			.delete("/api/recipes/photos")
+			.set("Cookie", ownerCookie)
+			.send({ imageKey: attachedUpload.body.imageKey });
+		expect(blocked.status).toBe(400);
+		expect(storage.objects.has(attachedUpload.body.imageKey)).toBe(true);
+	});
+
 	it("cleans up replaced and removed photos, recipe deletes, and account deletes", async () => {
 		ownerCookie = ownerCookie || (await login("photo-owner@example.com"));
 		const first = await request(appFor())
@@ -346,12 +406,20 @@ describe("recipe photo uploads (SQLite)", () => {
 			.send(recipeBody({ title: "Account photo", imageKey: fourth.body.imageKey }));
 		expect(kept.status).toBe(201);
 
+		const orphan = await request(appFor())
+			.post("/api/recipes/photos")
+			.set("Cookie", ownerCookie)
+			.attach("photo", await jpegBytes(), { filename: "orphan.jpg", contentType: "image/jpeg" });
+		expect(orphan.status).toBe(201);
+		expect(storage.objects.has(orphan.body.imageKey)).toBe(true);
+
 		const account = await request(appFor())
 			.delete("/api/account")
 			.set("Cookie", ownerCookie)
 			.send({ confirm: "DELETE" });
 		expect(account.status).toBe(200);
 		expect(storage.objects.has(fourth.body.imageKey)).toBe(false);
+		expect(storage.objects.has(orphan.body.imageKey)).toBe(false);
 	});
 
 	it("does not throw when cleanup cannot find a stored object", async () => {

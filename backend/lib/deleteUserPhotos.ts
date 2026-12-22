@@ -1,4 +1,5 @@
 import {
+	parseRecipePhotoKey,
 	recipePhotoKeyFromUrl,
 	recipePhotoOwnedBy,
 } from "./recipePhotoKeys";
@@ -43,6 +44,35 @@ export async function deleteUserPhotoFiles(
 	}
 
 	for (const key of keys) {
+		try {
+			await storage.delete(key);
+		} catch (err: unknown) {
+			console.error(`[photo storage delete ${key}]`, err);
+		}
+	}
+}
+
+/**
+ * Removes leftover uploads under this user's object prefix, including photos
+ * that were uploaded but never attached to a saved recipe.
+ */
+export async function deleteOwnedPhotoPrefix(
+	userId: number,
+	storage: PhotoStorage = getPhotoStorage(),
+): Promise<void> {
+	if (!storage.isConfigured() || !Number.isSafeInteger(userId) || userId <= 0) return;
+
+	let keys: string[] = [];
+	try {
+		keys = await storage.list(`users/${userId}/`);
+	} catch (err: unknown) {
+		console.error(`[photo storage list users/${userId}/]`, err);
+		return;
+	}
+
+	for (const rawKey of keys) {
+		const key = parseRecipePhotoKey(rawKey);
+		if (!key || !recipePhotoOwnedBy(key, userId)) continue;
 		try {
 			await storage.delete(key);
 		} catch (err: unknown) {
