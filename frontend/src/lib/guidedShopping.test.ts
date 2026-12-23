@@ -700,6 +700,52 @@ describe("shopping progress after a plan edit", () => {
 		]);
 		expect(restored.done).toEqual(["chicken breast|g", "onions|"]);
 		expect(restored.review).toEqual([]);
+		expect(restored.phase).toBe("finished");
+	});
+
+	it("keeps an unknown starting amount after a later successful snapshot", () => {
+		const unknown = markMissingTickQuantitiesUnknown(
+			parseGuidedProgress(JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			})),
+		);
+		const later = snapshotMissingTickQuantities(unknown, [{ key: "onions|", qty: 5 }]);
+		expect(later.checkedQty).toEqual({});
+		expect(later.unknownQty).toEqual(["onions|"]);
+
+		const opened = reconcileShoppingProgress(later, [{ key: "onions|", qty: 5 }]);
+		expect(opened.done).toEqual([]);
+		expect(opened.review).toEqual(["onions|"]);
+	});
+
+	it("returns to finished when every item is done again after a quantity drop", () => {
+		const raised = reconcileShoppingProgress(
+			{
+				...emptyGuidedProgress(),
+				done: ["onions|", "chicken breast|g"],
+				phase: "finished",
+				checkedQty: { "onions|": 2, "chicken breast|g": 500 },
+				lastSeenQty: { "onions|": 2, "chicken breast|g": 500 },
+			},
+			[
+				{ key: "onions|", qty: 4 },
+				{ key: "chicken breast|g", qty: 500 },
+			],
+		);
+		expect(raised.phase).toBe("shop");
+		expect(raised.review).toEqual(["onions|"]);
+
+		const lowered = reconcileShoppingProgress(raised, [
+			{ key: "onions|", qty: 2 },
+			{ key: "chicken breast|g", qty: 500 },
+		]);
+		expect(lowered.done).toEqual(["chicken breast|g", "onions|"]);
+		expect(lowered.review).toEqual([]);
+		expect(lowered.phase).toBe("finished");
+		expect(lowered.cursorKey).toBeNull();
 	});
 
 	it("does not stay finished when a ticked amount now needs more", () => {

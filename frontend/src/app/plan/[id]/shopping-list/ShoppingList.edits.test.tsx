@@ -225,4 +225,71 @@ describe("shopping list ticks after a plan edit", () => {
 		expect(checkboxFor(/500 g chicken breast/i)).not.toBeChecked();
 		expect(screen.getAllByText("Needs another look").length).toBeGreaterThan(0);
 	});
+
+	it("flags a previous-format tick after a recipe portion change on the plan page", async () => {
+		window.localStorage.setItem(
+			guidedProgressStorageKey(9),
+			JSON.stringify({
+				done: ["onions|", "chicken breast|g"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+				checkedQty: { "onions|": 2, "chicken breast|g": 500 },
+				lastSeenQty: { "onions|": 2, "chicken breast|g": 500 },
+			}),
+		);
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [
+				{ ingredientId: 102, name: "onions", qty: 5, unit: null, isPantry: false },
+				{ ingredientId: 101, name: "chicken breast", qty: 500, unit: "g", isPantry: false },
+				{ ingredientId: 104, name: "salt", qty: null, unit: null, isPantry: true },
+			],
+		});
+		const user = userEvent.setup();
+		render(<ShoppingList planId={9} />);
+		await screen.findByText(/5 onions/i);
+		expect(checkboxFor(/5 onions/i)).not.toBeChecked();
+		expect(screen.getByText("Needs another look")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await waitFor(() => {
+			expect(screen.queryByRole("heading", { name: "Finished" })).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+	});
+
+	it("returns guided shopping to Finished after overall portions go up and back down", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockImplementation(async (_planId, portions = 2) => ({
+			items:
+				portions === 2
+					? firstList
+					: [
+							{ ingredientId: 102, name: "onions", qty: 4, unit: null, isPantry: false },
+							{ ingredientId: 101, name: "chicken breast", qty: 1000, unit: "g", isPantry: false },
+							{ ingredientId: 104, name: "salt", qty: null, unit: null, isPantry: true },
+						],
+		}));
+		render(<ShoppingList planId={9} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(checkboxFor(/2 onions/i));
+		await user.click(checkboxFor(/500 g chicken breast/i));
+		await user.click(checkboxFor(/^salt$/i));
+
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		expect(screen.getByRole("heading", { name: /Finished/ })).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Increase portions" }));
+		await waitFor(() => {
+			expect(screen.queryByRole("heading", { name: "Finished" })).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+		expect(screen.getByText("4")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Decrease portions" }));
+		expect(await screen.findByRole("heading", { name: /Finished/ })).toBeInTheDocument();
+		expect(screen.getByText("Every item is done.")).toBeInTheDocument();
+	});
 });

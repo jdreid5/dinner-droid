@@ -2,9 +2,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import PlanList from "./PlanList";
+import ShoppingList from "./[id]/shopping-list/ShoppingList";
 import { ApiError } from "@/lib/api";
 import * as api from "@/lib/api";
 import type { Plan } from "@/app/types/recipe";
+import { resetGuidedProgressCache } from "@/lib/guidedShopping";
+import { resetOverallPortionsCache } from "@/lib/portions";
 
 vi.mock("next/navigation", () => ({
 	useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }),
@@ -15,6 +18,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
 	return {
 		...actual,
 		updatePlanItemPortions: vi.fn(),
+		getShoppingList: vi.fn(),
+		getProductChoices: vi.fn(),
 		deletePlan: vi.fn(),
 	};
 });
@@ -53,10 +58,17 @@ async function openPlan(user: ReturnType<typeof userEvent.setup>) {
 describe("PlanList portion overrides", () => {
 	beforeEach(() => {
 		vi.resetAllMocks();
+		resetGuidedProgressCache();
+		resetOverallPortionsCache();
+		window.localStorage.clear();
 		vi.mocked(api.updatePlanItemPortions).mockImplementation(async (_planId, recipeId, portions) => ({
 			...plan.items.find((item) => item.recipeId === recipeId)!,
 			portions,
 		}));
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ name: "onions", qty: 2, unit: null, isPantry: false }],
+		});
+		vi.mocked(api.getProductChoices).mockResolvedValue({ choices: [] });
 	});
 
 	it("keeps portion controls inside the collapsed plan until it is opened", async () => {
@@ -102,5 +114,59 @@ describe("PlanList portion overrides", () => {
 		expect(screen.getByRole("alert")).toHaveTextContent(
 			"portions must be an integer from 1 to 20, or null",
 		);
+	});
+
+	it("snapshots old-format ticks before a plan list portion change", async () => {
+		window.localStorage.setItem(
+			"dd_guided_progress_5",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			}),
+		);
+		const user = userEvent.setup();
+		render(<PlanList plans={[plan]} />);
+		await openPlan(user);
+
+		await user.selectOptions(screen.getByLabelText("Portions for Stew"), "10");
+		await waitFor(() => expect(api.updatePlanItemPortions).toHaveBeenCalledWith(5, 21, 10));
+		expect(api.getShoppingList).toHaveBeenCalledWith(5, 2);
+		expect(window.localStorage.getItem("dd_guided_progress_5")).toContain("\"onions|\":2");
+	});
+
+	it("flags onions on the list and in guided shopping after a plan-list portion change", async () => {
+		window.localStorage.setItem(
+			"dd_guided_progress_5",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			}),
+		);
+		const user = userEvent.setup();
+		const { unmount } = render(<PlanList plans={[plan]} />);
+		await openPlan(user);
+		await user.selectOptions(screen.getByLabelText("Portions for Stew"), "10");
+		await waitFor(() => expect(api.updatePlanItemPortions).toHaveBeenCalledWith(5, 21, 10));
+		unmount();
+
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ name: "onions", qty: 5, unit: null, isPantry: false }],
+		});
+		render(<ShoppingList planId={5} />);
+		await screen.findByText(/5 onions/i);
+		const onions = screen.getByText(/5 onions/i).closest("label")!.querySelector("input");
+		expect(onions).not.toBeChecked();
+		expect(screen.getByText("Needs another look")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await waitFor(() => {
+			expect(screen.queryByRole("heading", { name: "Finished" })).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 	});
 });

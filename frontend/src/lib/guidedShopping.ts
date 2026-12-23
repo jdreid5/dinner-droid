@@ -171,7 +171,9 @@ export function snapshotMissingTickQuantities(
 	const byKey = new Map(items.map((item) => [item.key, item]));
 	const checkedQty = { ...progress.checkedQty };
 	const lastSeenQty = { ...progress.lastSeenQty };
+	const unknown = new Set(progress.unknownQty ?? []);
 	for (const key of doneKeysMissingQty(progress)) {
+		if (unknown.has(key)) continue;
 		const item = byKey.get(key);
 		if (!item) continue;
 		checkedQty[key] = item.qty;
@@ -181,7 +183,7 @@ export function snapshotMissingTickQuantities(
 		...progress,
 		checkedQty,
 		lastSeenQty,
-		unknownQty: (progress.unknownQty ?? []).filter((key) => !(key in checkedQty)),
+		unknownQty: [...unknown],
 	};
 }
 
@@ -296,6 +298,13 @@ export function reconcileShoppingProgress(
 	if (phase === "finished" && pending) {
 		phase = "shop";
 		cursorKey = pending.key;
+	} else if (
+		items.length > 0 &&
+		items.every((item) => done.includes(item.key)) &&
+		review.length === 0
+	) {
+		phase = "finished";
+		cursorKey = null;
 	}
 
 	return { done, skipped, cursorKey, phase, checkedQty, lastSeenQty, review, unknownQty };

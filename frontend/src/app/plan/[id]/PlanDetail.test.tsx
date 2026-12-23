@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import PlanDetail from "./PlanDetail";
+import ShoppingList from "./shopping-list/ShoppingList";
 import { ApiError } from "@/lib/api";
 import * as api from "@/lib/api";
 import type { Plan, PlanItemSummary, Recipe } from "@/app/types/recipe";
@@ -27,6 +28,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
 		getSearchedRecipes: vi.fn(),
 		getPlan: vi.fn(),
 		getShoppingList: vi.fn(),
+		getProductChoices: vi.fn(),
 		deletePlan: vi.fn(),
 	};
 });
@@ -91,6 +93,7 @@ describe("PlanDetail editing", () => {
 		vi.mocked(api.getRecipes).mockResolvedValue([saladRecipe, { id: 11, title: "Stew" }]);
 		vi.mocked(api.getSearchedRecipes).mockResolvedValue([saladRecipe]);
 		vi.mocked(api.getShoppingList).mockResolvedValue({ items: [] });
+		vi.mocked(api.getProductChoices).mockResolvedValue({ choices: [] });
 		resetGuidedProgressCache();
 		resetOverallPortionsCache();
 		window.localStorage.clear();
@@ -419,5 +422,170 @@ describe("PlanDetail editing", () => {
 		expect(screen.getByRole("link", { name: "Salad" })).toBeInTheDocument();
 		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("unknownQty");
 		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("onions|");
+	});
+
+	it("snapshots old-format ticks before a recipe portion change", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.updatePlanItemPortions).mockResolvedValue({ ...stew, portions: 10 });
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ name: "onions", qty: 2, unit: null, isPantry: false }],
+		});
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.selectOptions(screen.getByLabelText("Portions for Stew"), "10");
+		await waitFor(() => expect(api.updatePlanItemPortions).toHaveBeenCalledWith(7, 11, 10));
+		expect(api.getShoppingList).toHaveBeenCalledWith(7, 2);
+		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("\"onions|\":2");
+	});
+
+	it("flags onions on the list and in guided shopping after a plan-page portion change", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.updatePlanItemPortions).mockResolvedValue({ ...stew, portions: 10 });
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ name: "onions", qty: 2, unit: null, isPantry: false }],
+		});
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			}),
+		);
+		const { unmount } = render(<PlanDetail initialPlan={plan()} />);
+		await user.selectOptions(screen.getByLabelText("Portions for Stew"), "10");
+		await waitFor(() => expect(api.updatePlanItemPortions).toHaveBeenCalledWith(7, 11, 10));
+		unmount();
+
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ name: "onions", qty: 5, unit: null, isPantry: false }],
+		});
+		render(<ShoppingList planId={7} />);
+		await screen.findByText(/5 onions/i);
+		const onions = screen.getByText(/5 onions/i).closest("label")!.querySelector("input");
+		expect(onions).not.toBeChecked();
+		expect(screen.getByText("Needs another look")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await waitFor(() => {
+			expect(screen.queryByRole("heading", { name: "Finished" })).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
+	});
+
+	it("keeps unknown ticks unknown when a later edit snapshots successfully", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad" };
+		vi.mocked(api.addPlanItem)
+			.mockResolvedValueOnce(plan({ items: [stew, soup, salad] }))
+			.mockResolvedValueOnce(plan({ items: [stew, soup, salad, { ...salad, recipeId: 14, title: "Pie" }] }));
+		vi.mocked(api.getRecipes).mockResolvedValue([
+			saladRecipe,
+			{ id: 14, title: "Pie", imageUrl: null, cookMinutes: 20 },
+		]);
+		vi.mocked(api.getShoppingList)
+			.mockRejectedValueOnce(new Error("offline"))
+			.mockResolvedValueOnce({
+				items: [{ name: "onions", qty: 5, unit: null, isPantry: false }],
+			});
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalledTimes(1));
+		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("unknownQty");
+
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Pie/ }));
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalledTimes(2));
+		const stored = window.localStorage.getItem("dd_guided_progress_7") ?? "";
+		expect(stored).toContain("unknownQty");
+		expect(stored).toContain("onions|");
+		expect(stored).not.toContain("\"onions|\":5");
+	});
+
+	it("lets the picker close after a hung snapshot times out", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad" };
+		vi.mocked(api.addPlanItem).mockResolvedValue(plan({ items: [stew, soup, salad] }));
+		vi.mocked(api.getShoppingList).mockImplementation(() => new Promise(() => {}));
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "shop",
+			}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		expect(api.addPlanItem).not.toHaveBeenCalled();
+		expect(screen.getByRole("button", { name: "Close" })).toBeDisabled();
+
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalledWith(7, 13), { timeout: 4500 });
+		expect(screen.queryByRole("dialog", { name: "Add a recipe" })).not.toBeInTheDocument();
+		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("unknownQty");
+	}, 8000);
+
+	it("moves focus to a remaining recipe after a successful remove", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.removePlanItem).mockResolvedValue(plan({ items: [stew] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Stew" })).toHaveFocus());
+	});
+
+	it("moves focus to the swapped recipe after a successful swap", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad", portions: null };
+		vi.mocked(api.swapPlanItem).mockResolvedValue(plan({ items: [stew, salad] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Swap Soup" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Salad" })).toHaveFocus());
+	});
+
+	it("moves focus to a remaining recipe after another tab already removed one", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.removePlanItem).mockRejectedValue(
+			new ApiError(
+				"This feature isn't available right now. Please try again later.",
+				404,
+				"Not Found",
+				JSON.stringify({ error: "Plan item not found" }),
+			),
+		);
+		vi.mocked(api.getPlan).mockResolvedValue(plan({ items: [stew] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Stew" })).toHaveFocus());
 	});
 });

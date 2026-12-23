@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PlanItemSummary } from "@/app/types/recipe";
 import { getUserFacingErrorMessage, updatePlanItemPortions } from "@/lib/api";
+import { snapshotLegacyTicksBeforePlanEdit } from "@/lib/legacyTickSnapshot";
 import { normalizePlanItemPortions } from "@/lib/portions";
 
 export type PlanItemPortionEditor = {
@@ -80,6 +81,7 @@ export function usePlanItemPortions(
 
 		void (async () => {
 			try {
+				await snapshotLegacyTicksBeforePlanEdit(planId);
 				const saved = await updatePlanItemPortions(planId, recipeId, normalized);
 				if (requestSeq.current[recipeId] !== requestId) return;
 				const stored = normalizePlanItemPortions(saved.portions);

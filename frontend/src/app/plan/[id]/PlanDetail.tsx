@@ -8,23 +8,13 @@ import {
 	addPlanItem,
 	ApiError,
 	getPlan,
-	getShoppingList,
 	getUserFacingErrorMessage,
 	removePlanItem,
 	swapPlanItem,
 	updatePlan,
 } from "@/lib/api";
-import {
-	doneKeysMissingQty,
-	markMissingTickQuantitiesUnknown,
-	parseGuidedProgress,
-	readGuidedProgressRaw,
-	snapshotMissingTickQuantities,
-	updateGuidedProgress,
-} from "@/lib/guidedShopping";
+import { snapshotLegacyTicksBeforePlanEdit } from "@/lib/legacyTickSnapshot";
 import { formatPlanDate, planDateInputValue } from "@/lib/planDates";
-import { readOverallPortions } from "@/lib/portions";
-import { shoppingItemKey } from "@/lib/shoppingListHelpers";
 import { Button, Input, SectionHeading, Textarea } from "@/app/components/ui";
 import PlanItems from "../PlanItems";
 import PlanDeleteButton from "./PlanDeleteButton";
@@ -81,24 +71,26 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 		router.refresh();
 	};
 
-	const snapshotLegacyTicksBeforeEdit = async () => {
-		const progress = parseGuidedProgress(readGuidedProgressRaw(plan.id));
-		if (doneKeysMissingQty(progress).length === 0) return;
-		try {
-			const data = await getShoppingList(plan.id, readOverallPortions());
-			updateGuidedProgress(plan.id, (prev) =>
-				snapshotMissingTickQuantities(
-					prev,
-					data.items.map((item) => ({
-						key: shoppingItemKey(item),
-						qty: item.qty,
-						isPantry: item.isPantry,
-					})),
-				),
+	const focusPlanControl = (recipeTitle?: string) => {
+		window.setTimeout(() => {
+			if (recipeTitle) {
+				const swap = document.querySelector<HTMLButtonElement>(
+					`button[aria-label="Swap ${recipeTitle}"]`,
+				);
+				if (swap && !swap.disabled) {
+					swap.focus();
+					return;
+				}
+			}
+			const nextSwap = document.querySelector<HTMLButtonElement>(
+				'button[aria-label^="Swap "]:not([disabled])',
 			);
-		} catch {
-			updateGuidedProgress(plan.id, markMissingTickQuantitiesUnknown);
-		}
+			if (nextSwap) {
+				nextSwap.focus();
+				return;
+			}
+			addButtonRef.current?.focus();
+		}, 0);
 	};
 
 	const refreshAfterMissingItem = async () => {
@@ -108,8 +100,10 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 		try {
 			const next = await getPlan(plan.id);
 			applyPlan(next);
+			focusPlanControl(next.items[0]?.title);
 		} catch {
 			router.refresh();
+			focusPlanControl();
 		}
 	};
 
@@ -157,11 +151,11 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 		setBusyRecipeId(pendingRemoveId);
 		setActionError(null);
 		try {
-			await snapshotLegacyTicksBeforeEdit();
+			await snapshotLegacyTicksBeforePlanEdit(plan.id);
 			const next = await removePlanItem(plan.id, pendingRemoveId);
 			applyPlan(next);
 			setPendingRemoveId(null);
-			queueMicrotask(() => addButtonRef.current?.focus());
+			focusPlanControl(next.items[0]?.title);
 		} catch (err) {
 			if (isPlanItemMissing(err)) {
 				await refreshAfterMissingItem();
@@ -178,7 +172,8 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 		setPickerBusy(true);
 		setActionError(null);
 		try {
-			await snapshotLegacyTicksBeforeEdit();
+			await snapshotLegacyTicksBeforePlanEdit(plan.id);
+			const swapping = picker !== "add" && picker != null;
 			const next =
 				picker === "add"
 					? await addPlanItem(plan.id, recipe.id)
@@ -187,6 +182,7 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 						: plan;
 			applyPlan(next);
 			setPicker(null);
+			if (swapping) focusPlanControl(recipe.title);
 		} catch (err) {
 			if (isPlanItemMissing(err)) {
 				await refreshAfterMissingItem();

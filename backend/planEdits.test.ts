@@ -183,6 +183,58 @@ describe("plan edit API (SQLite integration)", () => {
 		return createApp({ prisma, trustProxy: false, env: EDIT_TEST_ENV });
 	}
 
+	async function withPauseBetweenCheckAndWrite<T>(run: () => Promise<T>): Promise<T> {
+		const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+		const wrapDelegate = (delegate: {
+			findMany: (...args: never[]) => Promise<unknown>;
+			findUnique: (...args: never[]) => Promise<unknown>;
+			count: (...args: never[]) => Promise<unknown>;
+		}) => {
+			const originalFindMany = delegate.findMany.bind(delegate);
+			const originalFindUnique = delegate.findUnique.bind(delegate);
+			const originalCount = delegate.count.bind(delegate);
+			delegate.findMany = (async (...args: never[]) => {
+				const result = await originalFindMany(...args);
+				await pause();
+				return result;
+			}) as typeof delegate.findMany;
+			delegate.findUnique = (async (...args: never[]) => {
+				const result = await originalFindUnique(...args);
+				await pause();
+				return result;
+			}) as typeof delegate.findUnique;
+			delegate.count = (async (...args: never[]) => {
+				const result = await originalCount(...args);
+				await pause();
+				return result;
+			}) as typeof delegate.count;
+			return () => {
+				delegate.findMany = originalFindMany;
+				delegate.findUnique = originalFindUnique;
+				delegate.count = originalCount;
+			};
+		};
+
+		const restorePlanItem = wrapDelegate(prisma.planItem as never);
+		const originalTransaction = prisma.$transaction.bind(prisma);
+		prisma.$transaction = (async (arg: unknown, options?: unknown) => {
+			if (typeof arg !== "function") {
+				return originalTransaction(arg as never, options as never);
+			}
+			return originalTransaction(async (tx) => {
+				wrapDelegate((tx as PrismaClient).planItem as never);
+				return (arg as (tx: PrismaClient) => Promise<unknown>)(tx as unknown as PrismaClient);
+			}, options as never);
+		}) as typeof prisma.$transaction;
+
+		try {
+			return await run();
+		} finally {
+			restorePlanItem();
+			prisma.$transaction = originalTransaction;
+		}
+	}
+
 	async function ownerId() {
 		return (await prisma.user.findUniqueOrThrow({ where: { email: "edit-owner@example.com" } })).id;
 	}
@@ -452,10 +504,12 @@ describe("plan edit API (SQLite integration)", () => {
 			const plan = await createOwnedPlan(
 				extra.slice(0, 49).map((recipe, index) => ({ recipeId: recipe.id, dayIndex: index })),
 			);
-			const [first, second] = await Promise.all([
-				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: stewId }),
-				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
-			]);
+			const [first, second] = await withPauseBetweenCheckAndWrite(() =>
+				Promise.all([
+					request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: stewId }),
+					request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
+				]),
+			);
 			const statuses = [first.status, second.status].sort();
 			expect(statuses).toEqual([200, 400]);
 			expect([first.body.error, second.body.error]).toContain(PLAN_RECIPE_LIMIT_ERROR);
@@ -464,10 +518,12 @@ describe("plan edit API (SQLite integration)", () => {
 
 		it("lets only one of two concurrent adds of the same recipe succeed", async () => {
 			const plan = await createOwnedPlan([{ recipeId: stewId, dayIndex: 0 }]);
-			const [first, second] = await Promise.all([
-				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
-				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
-			]);
+			const [first, second] = await withPauseBetweenCheckAndWrite(() =>
+				Promise.all([
+					request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
+					request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
+				]),
+			);
 			const statuses = [first.status, second.status].sort();
 			expect(statuses).toEqual([200, 409]);
 			expect([first.body.error, second.body.error]).toContain(PLAN_DUPLICATE_RECIPE_ERROR);
@@ -543,10 +599,12 @@ describe("plan edit API (SQLite integration)", () => {
 				{ recipeId: stewId, dayIndex: 0 },
 				{ recipeId: soupId, dayIndex: 1 },
 			]);
-			const [first, second] = await Promise.all([
-				request(app()).delete(`/api/plans/${plan.id}/items/${stewId}`).set("Cookie", ownerCookie),
-				request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
-			]);
+			const [first, second] = await withPauseBetweenCheckAndWrite(() =>
+				Promise.all([
+					request(app()).delete(`/api/plans/${plan.id}/items/${stewId}`).set("Cookie", ownerCookie),
+					request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
+				]),
+			);
 			const statuses = [first.status, second.status].sort();
 			expect(statuses).toEqual([200, 400]);
 			expect([first.body.error, second.body.error]).toContain(PLAN_LAST_RECIPE_ERROR);
@@ -558,10 +616,12 @@ describe("plan edit API (SQLite integration)", () => {
 				{ recipeId: stewId, dayIndex: 0 },
 				{ recipeId: soupId, dayIndex: 1 },
 			]);
-			const [first, second] = await Promise.all([
-				request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
-				request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
-			]);
+			const [first, second] = await withPauseBetweenCheckAndWrite(() =>
+				Promise.all([
+					request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
+					request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
+				]),
+			);
 			const statuses = [first.status, second.status].sort();
 			expect(statuses).toEqual([200, 404]);
 			expect(statuses).not.toContain(500);

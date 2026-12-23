@@ -1749,16 +1749,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			}
 
 			try {
-				await prisma.$transaction(async (tx) => {
+				const outcome = await prisma.$transaction(async (tx) => {
 					const existingItems = await tx.planItem.findMany({
 						where: { planId: id },
 						select: { recipeId: true, dayIndex: true },
 					});
 					if (existingItems.some((item) => item.recipeId === visibleId)) {
-						throw Object.assign(new Error(PLAN_DUPLICATE_RECIPE_ERROR), { status: 409 });
+						return { ok: false as const, status: 409 as const, error: PLAN_DUPLICATE_RECIPE_ERROR };
 					}
 					if (existingItems.length >= MAX_PLAN_RECIPES) {
-						throw Object.assign(new Error(PLAN_RECIPE_LIMIT_ERROR), { status: 400 });
+						return { ok: false as const, status: 400 as const, error: PLAN_RECIPE_LIMIT_ERROR };
 					}
 
 					const maxDay = existingItems.reduce(
@@ -1774,7 +1774,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
 							portions: null,
 						},
 					});
+					return { ok: true as const };
 				});
+				if (!outcome.ok) {
+					return res.status(outcome.status).json({ error: outcome.error });
+				}
 			} catch (createErr: unknown) {
 				const code =
 					typeof createErr === "object" && createErr !== null && "code" in createErr
@@ -1782,16 +1786,6 @@ export function createApp(options: CreateAppOptions = {}): Express {
 						: undefined;
 				if (code === "P2002") {
 					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
-				}
-				const status =
-					typeof createErr === "object" && createErr !== null && "status" in createErr
-						? Number((createErr as { status?: unknown }).status)
-						: undefined;
-				if (status === 409) {
-					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
-				}
-				if (status === 400) {
-					return res.status(400).json({ error: PLAN_RECIPE_LIMIT_ERROR });
 				}
 				throw createErr;
 			}
@@ -1824,24 +1818,28 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			}
 
 			try {
-				await prisma.$transaction(async (tx) => {
+				const outcome = await prisma.$transaction(async (tx) => {
 					const current = await tx.planItem.findUnique({
 						where: { planId_recipeId: { planId: id, recipeId } },
 						select: { recipeId: true },
 					});
 					if (!current) {
-						throw Object.assign(new Error(PLAN_ITEM_NOT_FOUND_ERROR), { status: 404 });
+						return { ok: false as const, status: 404 as const, error: PLAN_ITEM_NOT_FOUND_ERROR };
 					}
 
 					const itemCount = await tx.planItem.count({ where: { planId: id } });
 					if (itemCount <= 1) {
-						throw Object.assign(new Error(PLAN_LAST_RECIPE_ERROR), { status: 400 });
+						return { ok: false as const, status: 400 as const, error: PLAN_LAST_RECIPE_ERROR };
 					}
 
 					await tx.planItem.delete({
 						where: { planId_recipeId: { planId: id, recipeId } },
 					});
+					return { ok: true as const };
 				});
+				if (!outcome.ok) {
+					return res.status(outcome.status).json({ error: outcome.error });
+				}
 			} catch (deleteErr: unknown) {
 				const code =
 					typeof deleteErr === "object" && deleteErr !== null && "code" in deleteErr
@@ -1849,16 +1847,6 @@ export function createApp(options: CreateAppOptions = {}): Express {
 						: undefined;
 				if (code === "P2025") {
 					return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
-				}
-				const status =
-					typeof deleteErr === "object" && deleteErr !== null && "status" in deleteErr
-						? Number((deleteErr as { status?: unknown }).status)
-						: undefined;
-				if (status === 404) {
-					return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
-				}
-				if (status === 400) {
-					return res.status(400).json({ error: PLAN_LAST_RECIPE_ERROR });
 				}
 				throw deleteErr;
 			}
