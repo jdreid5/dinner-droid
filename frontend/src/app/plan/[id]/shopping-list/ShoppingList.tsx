@@ -282,7 +282,11 @@ export default function ShoppingList({
 				updateGuidedProgress(planId, (prev) =>
 					reconcileShoppingProgress(
 						prev,
-						data.items.map((item) => ({ key: shoppingItemKey(item), qty: item.qty })),
+						data.items.map((item) => ({
+							key: shoppingItemKey(item),
+							qty: item.qty,
+							isPantry: item.isPantry,
+						})),
 					),
 				);
 				setError(null);

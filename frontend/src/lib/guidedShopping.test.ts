@@ -9,6 +9,8 @@ import {
 	guidedProgressStorageKey,
 	markItemDone,
 	markItemSkipped,
+	markMissingTickQuantitiesUnknown,
+	markQuantityChecked,
 	parseGuidedProgress,
 	readGuidedProgressRaw,
 	reconcileShoppingProgress,
@@ -16,6 +18,7 @@ import {
 	resolveRetailerLink,
 	reviewSkippedItems,
 	serializeGuidedProgress,
+	snapshotMissingTickQuantities,
 	subscribeGuidedProgress,
 	toKeyedShoppingItems,
 	updateGuidedProgress,
@@ -374,6 +377,7 @@ describe("guided progress persistence", () => {
 			checkedQty: {},
 			lastSeenQty: {},
 			review: [],
+			unknownQty: [],
 		});
 
 		expect(parseGuidedProgress("")).toEqual(emptyGuidedProgress());
@@ -392,6 +396,7 @@ describe("guided progress persistence", () => {
 			checkedQty: {},
 			lastSeenQty: {},
 			review: [],
+			unknownQty: [],
 		});
 	});
 
@@ -572,6 +577,129 @@ describe("shopping progress after a plan edit", () => {
 		const screen = getGuidedScreen([{ key: "a" }, { key: "b" }, { key: "c" }], next);
 		expect(screen.kind).toBe("item");
 		if (screen.kind === "item") expect(screen.item.key).toBe("c");
+	});
+
+	it("restores a tick when a raised amount later returns to the ticked quantity", () => {
+		const ticked = {
+			...emptyGuidedProgress(),
+			done: ["onions|"],
+			checkedQty: { "onions|": 2 },
+			lastSeenQty: { "onions|": 2 },
+		};
+		const raised = reconcileShoppingProgress(ticked, [{ key: "onions|", qty: 4 }]);
+		expect(raised.done).toEqual([]);
+		expect(raised.review).toEqual(["onions|"]);
+		expect(raised.checkedQty).toEqual({ "onions|": 2 });
+
+		const restored = reconcileShoppingProgress(raised, [{ key: "onions|", qty: 2 }]);
+		expect(restored.done).toEqual(["onions|"]);
+		expect(restored.review).toEqual([]);
+		expect(restored.checkedQty).toEqual({ "onions|": 2 });
+	});
+
+	it("restores a tick after a refresh at the higher amount and then a drop", () => {
+		const ticked = {
+			...emptyGuidedProgress(),
+			done: ["onions|"],
+			checkedQty: { "onions|": 2 },
+			lastSeenQty: { "onions|": 2 },
+		};
+		const raised = reconcileShoppingProgress(ticked, [{ key: "onions|", qty: 5 }]);
+		const refreshed = reconcileShoppingProgress(raised, [{ key: "onions|", qty: 5 }]);
+		expect(refreshed.done).toEqual([]);
+		expect(refreshed.review).toEqual(["onions|"]);
+		expect(refreshed.checkedQty).toEqual({ "onions|": 2 });
+
+		const restored = reconcileShoppingProgress(refreshed, [{ key: "onions|", qty: 2 }]);
+		expect(restored.done).toEqual(["onions|"]);
+		expect(restored.review).toEqual([]);
+	});
+
+	it("does not restore a tick the user explicitly cleared after an increase", () => {
+		const ticked = {
+			...emptyGuidedProgress(),
+			done: ["onions|"],
+			checkedQty: { "onions|": 2 },
+			lastSeenQty: { "onions|": 2 },
+		};
+		const raised = reconcileShoppingProgress(ticked, [{ key: "onions|", qty: 4 }]);
+		const reticked = markQuantityChecked(
+			{ ...raised, done: ["onions|"] },
+			"onions|",
+			4,
+		);
+		const unticked = applyChecklistToggle([{ key: "onions|" }], reticked, "onions|", false);
+		expect(unticked.done).toEqual([]);
+		expect(unticked.review).toEqual([]);
+		expect(unticked.checkedQty).toEqual({});
+
+		const lowered = reconcileShoppingProgress(unticked, [{ key: "onions|", qty: 2 }]);
+		expect(lowered.done).toEqual([]);
+		expect(lowered.review).toEqual([]);
+	});
+
+	it("does not flag a pantry item when its stored quantity changes", () => {
+		const progress = reconcileShoppingProgress(
+			{
+				...emptyGuidedProgress(),
+				done: ["salt|"],
+				checkedQty: { "salt|": 1 },
+				lastSeenQty: { "salt|": 1 },
+			},
+			[{ key: "salt|", qty: 4, isPantry: true }],
+		);
+		expect(progress.done).toEqual(["salt|"]);
+		expect(progress.review).toEqual([]);
+	});
+
+	it("flags old-format ticks whose starting amount is unknown after a failed snapshot", () => {
+		const unknown = markMissingTickQuantitiesUnknown(
+			parseGuidedProgress(JSON.stringify({
+				done: ["onions|", "chicken breast|g"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			})),
+		);
+		expect(unknown.done).toEqual(["onions|", "chicken breast|g"]);
+
+		const opened = reconcileShoppingProgress(unknown, [
+			{ key: "onions|", qty: 5 },
+			{ key: "chicken breast|g", qty: 500 },
+		]);
+		expect(opened.done).toEqual([]);
+		expect(opened.review).toEqual(["onions|", "chicken breast|g"]);
+		expect(opened.phase).toBe("shop");
+	});
+
+	it("keeps a snapshotted old tick when the amount is unchanged after an edit", () => {
+		const legacy = parseGuidedProgress(JSON.stringify({
+			done: ["onions|", "chicken breast|g"],
+			skipped: [],
+			cursorKey: null,
+			phase: "shop",
+		}));
+		const snapshotted = snapshotMissingTickQuantities(legacy, [
+			{ key: "onions|", qty: 2 },
+			{ key: "chicken breast|g", qty: 500 },
+		]);
+		expect(snapshotted.done).toEqual(["onions|", "chicken breast|g"]);
+		expect(snapshotted.checkedQty).toEqual({ "onions|": 2, "chicken breast|g": 500 });
+
+		const afterEdit = reconcileShoppingProgress(snapshotted, [
+			{ key: "onions|", qty: 5 },
+			{ key: "chicken breast|g", qty: 500 },
+		]);
+		expect(afterEdit.done).toEqual(["chicken breast|g"]);
+		expect(afterEdit.review).toEqual(["onions|"]);
+		expect(afterEdit.checkedQty["onions|"]).toBe(2);
+
+		const restored = reconcileShoppingProgress(afterEdit, [
+			{ key: "onions|", qty: 2 },
+			{ key: "chicken breast|g", qty: 500 },
+		]);
+		expect(restored.done).toEqual(["chicken breast|g", "onions|"]);
+		expect(restored.review).toEqual([]);
 	});
 
 	it("does not stay finished when a ticked amount now needs more", () => {

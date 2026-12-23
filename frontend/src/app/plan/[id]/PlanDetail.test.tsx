@@ -5,6 +5,8 @@ import PlanDetail from "./PlanDetail";
 import { ApiError } from "@/lib/api";
 import * as api from "@/lib/api";
 import type { Plan, PlanItemSummary, Recipe } from "@/app/types/recipe";
+import { resetGuidedProgressCache } from "@/lib/guidedShopping";
+import { resetOverallPortionsCache } from "@/lib/portions";
 
 const { refresh } = vi.hoisted(() => ({ refresh: vi.fn() }));
 
@@ -23,6 +25,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
 		updatePlanItemPortions: vi.fn(),
 		getRecipes: vi.fn(),
 		getSearchedRecipes: vi.fn(),
+		getPlan: vi.fn(),
+		getShoppingList: vi.fn(),
 		deletePlan: vi.fn(),
 	};
 });
@@ -86,6 +90,10 @@ describe("PlanDetail editing", () => {
 		vi.resetAllMocks();
 		vi.mocked(api.getRecipes).mockResolvedValue([saladRecipe, { id: 11, title: "Stew" }]);
 		vi.mocked(api.getSearchedRecipes).mockResolvedValue([saladRecipe]);
+		vi.mocked(api.getShoppingList).mockResolvedValue({ items: [] });
+		resetGuidedProgressCache();
+		resetOverallPortionsCache();
+		window.localStorage.clear();
 	});
 
 	it("adds a recipe from the picker and updates nutrition totals", async () => {
@@ -189,7 +197,6 @@ describe("PlanDetail editing", () => {
 		await user.click(screen.getByRole("button", { name: "Save details" }));
 		await waitFor(() =>
 			expect(api.updatePlan).toHaveBeenLastCalledWith(7, {
-				startsOn: "2026-12-28",
 				notes: null,
 			}),
 		);
@@ -207,7 +214,10 @@ describe("PlanDetail editing", () => {
 
 		await user.click(screen.getByRole("button", { name: "Add recipe" }));
 		await user.click(await screen.findByRole("button", { name: /Salad/ }));
-		expect(await screen.findByRole("alert")).toHaveTextContent("That recipe is already in this plan");
+		const picker = await screen.findByRole("dialog", { name: "Add a recipe" });
+		expect(picker).toHaveTextContent("That recipe is already in this plan");
+		expect(screen.getByRole("alert")).toHaveTextContent("That recipe is already in this plan");
+		expect(picker.contains(screen.getByRole("alert"))).toBe(true);
 
 		await user.click(screen.getByRole("button", { name: "Close" }));
 		await user.click(screen.getByRole("button", { name: "Save details" }));
@@ -218,5 +228,196 @@ describe("PlanDetail editing", () => {
 		render(<PlanDetail initialPlan={plan({ items: [stew] })} />);
 		expect(screen.getByRole("button", { name: "Remove Stew" })).toBeDisabled();
 		expect(screen.getByText("A plan must keep at least one recipe. Delete the plan instead.")).toBeInTheDocument();
+	});
+
+	it("keeps unsaved date and notes after adding a recipe", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = {
+			...soup,
+			recipeId: 13,
+			title: "Salad",
+		};
+		vi.mocked(api.addPlanItem).mockResolvedValue(plan({ items: [stew, soup, salad] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.clear(screen.getByLabelText("Notes"));
+		await user.type(screen.getByLabelText("Notes"), "Unsaved note");
+		await user.clear(screen.getByLabelText("Start date"));
+		await user.type(screen.getByLabelText("Start date"), "2026-12-28");
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalled());
+
+		expect(screen.getByLabelText("Notes")).toHaveValue("Unsaved note");
+		expect(screen.getByLabelText("Start date")).toHaveValue("2026-12-28");
+	});
+
+	it("shows UK dates for a summer timestamp, a date-only plan, and a winter date", () => {
+		const summer = render(
+			<PlanDetail initialPlan={plan({ startsOn: "2026-07-15T23:30:00.000Z" })} />,
+		);
+		expect(screen.getByRole("heading", { name: /16 July 2026/ })).toBeInTheDocument();
+		expect(screen.getByLabelText("Start date")).toHaveValue("2026-07-16");
+		summer.unmount();
+
+		const dateOnly = render(
+			<PlanDetail initialPlan={plan({ startsOn: "2026-12-20T00:00:00.000Z" })} />,
+		);
+		expect(screen.getByRole("heading", { name: /20 December 2026/ })).toBeInTheDocument();
+		expect(screen.getByLabelText("Start date")).toHaveValue("2026-12-20");
+		dateOnly.unmount();
+
+		render(<PlanDetail initialPlan={plan({ startsOn: "2026-01-15T23:30:00.000Z" })} />);
+		expect(screen.getByRole("heading", { name: /15 January 2026/ })).toBeInTheDocument();
+		expect(screen.getByLabelText("Start date")).toHaveValue("2026-01-15");
+	});
+
+	it("does not send startsOn when only the notes change on a summer timestamp", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.updatePlan).mockResolvedValue(
+			plan({ startsOn: "2026-07-15T23:30:00.000Z", notes: "Picnic" }),
+		);
+		render(<PlanDetail initialPlan={plan({ startsOn: "2026-07-15T23:30:00.000Z" })} />);
+
+		await user.clear(screen.getByLabelText("Notes"));
+		await user.type(screen.getByLabelText("Notes"), "Picnic");
+		await user.click(screen.getByRole("button", { name: "Save details" }));
+		await waitFor(() =>
+			expect(api.updatePlan).toHaveBeenCalledWith(7, {
+				notes: "Picnic",
+			}),
+		);
+		expect(screen.getByLabelText("Start date")).toHaveValue("2026-07-16");
+	});
+
+	it("moves focus into the remove dialog, closes on Escape, and returns focus", async () => {
+		const user = userEvent.setup();
+		render(<PlanDetail initialPlan={plan()} />);
+
+		const removeSoup = screen.getByRole("button", { name: "Remove Soup" });
+		await user.click(removeSoup);
+		expect(screen.getByRole("alertdialog", { name: "Remove Soup?" })).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Remove recipe" })).toHaveFocus();
+
+		await user.keyboard("{Escape}");
+		expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+		expect(removeSoup).toHaveFocus();
+	});
+
+	it("blocks another plan change while a removal is in flight", async () => {
+		const user = userEvent.setup();
+		let finishRemove: ((value: Plan) => void) | undefined;
+		vi.mocked(api.removePlanItem).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					finishRemove = resolve;
+				}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		expect(screen.getByRole("button", { name: "Add recipe" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Swap Stew" })).toBeDisabled();
+
+		finishRemove?.(plan({ items: [stew] }));
+		await waitFor(() => expect(screen.queryByRole("link", { name: "Soup" })).not.toBeInTheDocument());
+	});
+
+	it("refreshes the plan when a recipe was already removed in another tab", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.removePlanItem).mockRejectedValue(
+			new ApiError(
+				"This feature isn't available right now. Please try again later.",
+				404,
+				"Not Found",
+				JSON.stringify({ error: "Plan item not found" }),
+			),
+		);
+		vi.mocked(api.getPlan).mockResolvedValue(plan({ items: [stew] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("That recipe is no longer on this plan.");
+		expect(screen.queryByText("This feature isn't available right now")).not.toBeInTheDocument();
+		await waitFor(() => expect(api.getPlan).toHaveBeenCalledWith(7));
+		expect(screen.queryByRole("link", { name: "Soup" })).not.toBeInTheDocument();
+	});
+
+	it("snapshots old-format ticks before the first add and skips the list request otherwise", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad" };
+		vi.mocked(api.addPlanItem).mockResolvedValue(plan({ items: [stew, soup, salad] }));
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [
+				{ name: "onions", qty: 2, unit: null, isPantry: false },
+				{ name: "chicken breast", qty: 500, unit: "g", isPantry: false },
+			],
+		});
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|", "chicken breast|g"],
+				skipped: [],
+				cursorKey: null,
+				phase: "shop",
+			}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalled());
+		expect(api.getShoppingList).toHaveBeenCalledWith(7, 2);
+		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("\"onions|\":2");
+	});
+
+	it("does not fetch the shopping list before an edit when ticks already have quantities", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad" };
+		vi.mocked(api.addPlanItem).mockResolvedValue(plan({ items: [stew, soup, salad] }));
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "shop",
+				checkedQty: { "onions|": 2 },
+				lastSeenQty: { "onions|": 2 },
+				review: [],
+			}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalled());
+		expect(api.getShoppingList).not.toHaveBeenCalled();
+	});
+
+	it("still edits the plan when old ticks cannot be snapshotted", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad" };
+		vi.mocked(api.addPlanItem).mockResolvedValue(plan({ items: [stew, soup, salad] }));
+		vi.mocked(api.getShoppingList).mockRejectedValue(new Error("offline"));
+		window.localStorage.setItem(
+			"dd_guided_progress_7",
+			JSON.stringify({
+				done: ["onions|"],
+				skipped: [],
+				cursorKey: null,
+				phase: "finished",
+			}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Add recipe" }));
+		await user.click(await screen.findByRole("button", { name: /Salad/ }));
+		await waitFor(() => expect(api.addPlanItem).toHaveBeenCalled());
+		expect(screen.getByRole("link", { name: "Salad" })).toBeInTheDocument();
+		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("unknownQty");
+		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("onions|");
 	});
 });

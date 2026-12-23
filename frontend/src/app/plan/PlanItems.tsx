@@ -51,6 +51,7 @@ export default function PlanItems({
 	onSwap,
 	canRemove = true,
 	busyRecipeId = null,
+	actionsDisabled = false,
 }: {
 	planId: number;
 	items: PlanItemSummary[];
@@ -58,6 +59,7 @@ export default function PlanItems({
 	onSwap?: (recipeId: number) => void;
 	canRemove?: boolean;
 	busyRecipeId?: number | null;
+	actionsDisabled?: boolean;
 }) {
 	const editor = usePlanItemPortions(planId, items);
 	const overallPortions = useSyncExternalStore(
@@ -145,7 +147,7 @@ export default function PlanItems({
 								variant="outline"
 								size="sm"
 								className="min-h-11"
-								disabled={busyRecipeId === item.recipeId}
+								disabled={actionsDisabled || busyRecipeId === item.recipeId}
 								onClick={() => onSwap(item.recipeId)}
 								aria-label={`Swap ${item.title}`}
 							>
@@ -158,7 +160,7 @@ export default function PlanItems({
 								variant="outline"
 								size="sm"
 								className="min-h-11"
-								disabled={!canRemove || busyRecipeId === item.recipeId}
+								disabled={!canRemove || actionsDisabled || busyRecipeId === item.recipeId}
 								onClick={() => onRemove(item.recipeId)}
 								aria-label={`Remove ${item.title}`}
 							>

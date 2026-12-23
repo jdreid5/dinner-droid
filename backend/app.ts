@@ -1748,30 +1748,32 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(404).json({ error: RECIPE_NOT_FOUND_ERROR });
 			}
 
-			const existingItems = await prisma.planItem.findMany({
-				where: { planId: id },
-				select: { recipeId: true, dayIndex: true },
-			});
-			if (existingItems.some((item) => item.recipeId === visibleId)) {
-				return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
-			}
-			if (existingItems.length >= MAX_PLAN_RECIPES) {
-				return res.status(400).json({ error: PLAN_RECIPE_LIMIT_ERROR });
-			}
-
-			const maxDay = existingItems.reduce(
-				(max, item) => (item.dayIndex != null && item.dayIndex > max ? item.dayIndex : max),
-				-1,
-			);
-
 			try {
-				await prisma.planItem.create({
-					data: {
-						planId: id,
-						recipeId: visibleId,
-						dayIndex: maxDay + 1,
-						portions: null,
-					},
+				await prisma.$transaction(async (tx) => {
+					const existingItems = await tx.planItem.findMany({
+						where: { planId: id },
+						select: { recipeId: true, dayIndex: true },
+					});
+					if (existingItems.some((item) => item.recipeId === visibleId)) {
+						throw Object.assign(new Error(PLAN_DUPLICATE_RECIPE_ERROR), { status: 409 });
+					}
+					if (existingItems.length >= MAX_PLAN_RECIPES) {
+						throw Object.assign(new Error(PLAN_RECIPE_LIMIT_ERROR), { status: 400 });
+					}
+
+					const maxDay = existingItems.reduce(
+						(max, item) => (item.dayIndex != null && item.dayIndex > max ? item.dayIndex : max),
+						-1,
+					);
+
+					await tx.planItem.create({
+						data: {
+							planId: id,
+							recipeId: visibleId,
+							dayIndex: maxDay + 1,
+							portions: null,
+						},
+					});
 				});
 			} catch (createErr: unknown) {
 				const code =
@@ -1780,6 +1782,16 @@ export function createApp(options: CreateAppOptions = {}): Express {
 						: undefined;
 				if (code === "P2002") {
 					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
+				}
+				const status =
+					typeof createErr === "object" && createErr !== null && "status" in createErr
+						? Number((createErr as { status?: unknown }).status)
+						: undefined;
+				if (status === 409) {
+					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
+				}
+				if (status === 400) {
+					return res.status(400).json({ error: PLAN_RECIPE_LIMIT_ERROR });
 				}
 				throw createErr;
 			}
@@ -1811,14 +1823,45 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
 			}
 
-			const itemCount = await prisma.planItem.count({ where: { planId: id } });
-			if (itemCount <= 1) {
-				return res.status(400).json({ error: PLAN_LAST_RECIPE_ERROR });
-			}
+			try {
+				await prisma.$transaction(async (tx) => {
+					const current = await tx.planItem.findUnique({
+						where: { planId_recipeId: { planId: id, recipeId } },
+						select: { recipeId: true },
+					});
+					if (!current) {
+						throw Object.assign(new Error(PLAN_ITEM_NOT_FOUND_ERROR), { status: 404 });
+					}
 
-			await prisma.planItem.delete({
-				where: { planId_recipeId: { planId: id, recipeId } },
-			});
+					const itemCount = await tx.planItem.count({ where: { planId: id } });
+					if (itemCount <= 1) {
+						throw Object.assign(new Error(PLAN_LAST_RECIPE_ERROR), { status: 400 });
+					}
+
+					await tx.planItem.delete({
+						where: { planId_recipeId: { planId: id, recipeId } },
+					});
+				});
+			} catch (deleteErr: unknown) {
+				const code =
+					typeof deleteErr === "object" && deleteErr !== null && "code" in deleteErr
+						? (deleteErr as { code?: unknown }).code
+						: undefined;
+				if (code === "P2025") {
+					return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
+				}
+				const status =
+					typeof deleteErr === "object" && deleteErr !== null && "status" in deleteErr
+						? Number((deleteErr as { status?: unknown }).status)
+						: undefined;
+				if (status === 404) {
+					return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
+				}
+				if (status === 400) {
+					return res.status(400).json({ error: PLAN_LAST_RECIPE_ERROR });
+				}
+				throw deleteErr;
+			}
 
 			return await respondWithPlan(req, res, id, "DELETE /api/plans/:id/items/:recipeId");
 		} catch (err: unknown) {

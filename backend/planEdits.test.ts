@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "child_process";
 import * as fs from "fs";
 import * as os from "os";
@@ -440,6 +440,42 @@ describe("plan edit API (SQLite integration)", () => {
 				(await request(app()).post("/api/plans/nope/items").set("Cookie", ownerCookie).send({ recipeId: soupId })).status,
 			).toBe(400);
 		});
+
+		it("lets only one of two concurrent adds succeed when the plan already has 49 recipes", async () => {
+			const extra = await Promise.all(
+				Array.from({ length: 49 }, (_, index) =>
+					prisma.recipe.create({
+						data: { title: `Limit filler ${index + 1}`, servings: 2 },
+					}),
+				),
+			);
+			const plan = await createOwnedPlan(
+				extra.slice(0, 49).map((recipe, index) => ({ recipeId: recipe.id, dayIndex: index })),
+			);
+			const [first, second] = await Promise.all([
+				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: stewId }),
+				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
+			]);
+			const statuses = [first.status, second.status].sort();
+			expect(statuses).toEqual([200, 400]);
+			expect([first.body.error, second.body.error]).toContain(PLAN_RECIPE_LIMIT_ERROR);
+			expect(await prisma.planItem.count({ where: { planId: plan.id } })).toBe(MAX_PLAN_RECIPES);
+		});
+
+		it("lets only one of two concurrent adds of the same recipe succeed", async () => {
+			const plan = await createOwnedPlan([{ recipeId: stewId, dayIndex: 0 }]);
+			const [first, second] = await Promise.all([
+				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
+				request(app()).post(`/api/plans/${plan.id}/items`).set("Cookie", ownerCookie).send({ recipeId: soupId }),
+			]);
+			const statuses = [first.status, second.status].sort();
+			expect(statuses).toEqual([200, 409]);
+			expect([first.body.error, second.body.error]).toContain(PLAN_DUPLICATE_RECIPE_ERROR);
+			expect(await storedItems(plan.id)).toEqual([
+				{ recipeId: stewId, dayIndex: 0, portions: null },
+				{ recipeId: soupId, dayIndex: 1, portions: null },
+			]);
+		});
 	});
 
 	describe("DELETE /api/plans/:id/items/:recipeId", () => {
@@ -501,6 +537,36 @@ describe("plan edit API (SQLite integration)", () => {
 				(await request(app()).delete(`/api/plans/${plan.id}/items/nope`).set("Cookie", ownerCookie)).status,
 			).toBe(400);
 		});
+
+		it("keeps one recipe when two different recipes are removed from a two-recipe plan at once", async () => {
+			const plan = await createOwnedPlan([
+				{ recipeId: stewId, dayIndex: 0 },
+				{ recipeId: soupId, dayIndex: 1 },
+			]);
+			const [first, second] = await Promise.all([
+				request(app()).delete(`/api/plans/${plan.id}/items/${stewId}`).set("Cookie", ownerCookie),
+				request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
+			]);
+			const statuses = [first.status, second.status].sort();
+			expect(statuses).toEqual([200, 400]);
+			expect([first.body.error, second.body.error]).toContain(PLAN_LAST_RECIPE_ERROR);
+			expect(await prisma.planItem.count({ where: { planId: plan.id } })).toBe(1);
+		});
+
+		it("returns 200 and 404 when the same recipe is removed twice at once", async () => {
+			const plan = await createOwnedPlan([
+				{ recipeId: stewId, dayIndex: 0 },
+				{ recipeId: soupId, dayIndex: 1 },
+			]);
+			const [first, second] = await Promise.all([
+				request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
+				request(app()).delete(`/api/plans/${plan.id}/items/${soupId}`).set("Cookie", ownerCookie),
+			]);
+			const statuses = [first.status, second.status].sort();
+			expect(statuses).toEqual([200, 404]);
+			expect(statuses).not.toContain(500);
+			expect(await storedItems(plan.id)).toEqual([{ recipeId: stewId, dayIndex: 0, portions: null }]);
+		});
 	});
 
 	describe("POST /api/plans/:id/items/:recipeId/swap", () => {
@@ -561,6 +627,39 @@ describe("plan edit API (SQLite integration)", () => {
 				{ recipeId: stewId, dayIndex: 0, portions: 6 },
 				{ recipeId: soupId, dayIndex: 1, portions: 2 },
 			]);
+		});
+
+		it("keeps the original recipe when the swap fails after the delete", async () => {
+			const plan = await createOwnedPlan([
+				{ recipeId: stewId, dayIndex: 0, portions: 6 },
+				{ recipeId: soupId, dayIndex: 1, portions: 2 },
+			]);
+			const originalTransaction = prisma.$transaction.bind(prisma);
+			const spy = vi.spyOn(prisma, "$transaction").mockImplementation((async (
+				fn: (tx: PrismaClient) => Promise<unknown>,
+				options?: unknown,
+			) => {
+				return originalTransaction(async (tx) => {
+					const planItem = tx.planItem as { create: typeof prisma.planItem.create };
+					planItem.create = (async () => {
+						throw new Error("swap create failed");
+					}) as typeof prisma.planItem.create;
+					return fn(tx as unknown as PrismaClient);
+				}, options as never);
+			}) as typeof prisma.$transaction);
+			try {
+				const res = await request(app())
+					.post(`/api/plans/${plan.id}/items/${soupId}/swap`)
+					.set("Cookie", ownerCookie)
+					.send({ recipeId: saladId });
+				expect(res.status).toBe(500);
+				expect(await storedItems(plan.id)).toEqual([
+					{ recipeId: stewId, dayIndex: 0, portions: 6 },
+					{ recipeId: soupId, dayIndex: 1, portions: 2 },
+				]);
+			} finally {
+				spy.mockRestore();
+			}
 		});
 
 		it("returns 401 signed out and 403 for another user's plan", async () => {
