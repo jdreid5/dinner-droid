@@ -1,4 +1,4 @@
-import type { Recipe, Plan, PlanItemSummary, ShoppingListItem, User, FavouriteRecipe, ProductChoice, RecipeWriteBody } from "@/app/types/recipe";
+import type { Recipe, Plan, PlanItemSummary, PlanExtra, ShoppingListItem, User, FavouriteRecipe, ProductChoice, RecipeWriteBody } from "@/app/types/recipe";
 import type { RecipeImportDraft } from "@/lib/recipeImport";
 import type { RetailerSlug } from "@/lib/retailer";
 
@@ -268,7 +268,10 @@ export async function updatePlanItemPortions(
 	return res.json();
 }
 
-export async function getShoppingList(planId: string | number, portions: number = 2): Promise<{ items: ShoppingListItem[] }> {
+export async function getShoppingList(
+	planId: string | number,
+	portions: number = 2,
+): Promise<{ items: ShoppingListItem[]; extras?: PlanExtra[] }> {
 	const res = await fetch(`${getApiBase()}/api/plans/${planId}/shopping-list?portions=${portions}`, {
 		cache: "no-store",
 		headers: { ...(await authHeaders()) },
@@ -276,6 +279,37 @@ export async function getShoppingList(planId: string | number, portions: number 
 	});
 	if (!res.ok) {
 		throw await apiError(res, "Failed to fetch shopping list");
+	}
+	return res.json();
+}
+
+export async function addPlanExtra(
+	planId: string | number,
+	body: { name: string; qtyText?: string | null },
+): Promise<{ extra: PlanExtra }> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}/extras`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify(body),
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not add that extra");
+	}
+	return res.json();
+}
+
+export async function removePlanExtra(
+	planId: string | number,
+	extraId: number,
+): Promise<{ ok: boolean; id: number }> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}/extras/${extraId}`, {
+		method: "DELETE",
+		headers: { ...(await authHeaders()) },
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Could not remove that extra");
 	}
 	return res.json();
 }

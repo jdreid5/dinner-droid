@@ -583,7 +583,7 @@ describe("recipe visibility endpoints (SQLite)", () => {
 				.get(`/api/plans/${outsiderPlan.id}/shopping-list`)
 				.set("Cookie", outsiderCookie);
 			expect(outsiderShop.status).toBe(200);
-			expect(outsiderShop.body).toEqual({ items: [] });
+			expect(outsiderShop.body).toEqual({ items: [], extras: [] });
 			expect(await prisma.planItem.count({ where: { planId: outsiderPlan.id } })).toBe(2);
 
 			const removed = await request(openApp).delete(`/api/plans/${plan.id}`).set("Cookie", ownerCookie);

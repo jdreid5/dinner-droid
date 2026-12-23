@@ -49,7 +49,8 @@ export function parseAccountDeletionConfirmation(
  *
  * Shopping lists are computed from plan items and are not stored as their own
  * table. Removing the user's plans and plan items removes that server-side
- * data. UserProductChoice rows are the saved supermarket selections.
+ * data. Plan extras are stored rows and are deleted with the user's plans.
+ * UserProductChoice rows are the saved supermarket selections.
  */
 export async function deleteUserAccount(
 	prisma: PrismaClient,
@@ -90,6 +91,7 @@ async function deleteOwnedAccountRows(
 	// own. Remove those before the owned-recipe graph, which covers every
 	// remaining link to the recipes being deleted.
 	await tx.planItem.deleteMany({ where: { plan: { ownerId: userId } } });
+	await tx.planExtraItem.deleteMany({ where: { plan: { ownerId: userId } } });
 	await tx.favourite.deleteMany({ where: { userId } });
 	await deleteRecipeRows(tx, recipeIds);
 	await tx.userIngredient.deleteMany({ where: { ownerId: userId } });

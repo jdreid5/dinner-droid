@@ -3,12 +3,13 @@ import {
 	doneKeysMissingQty,
 	markMissingTickQuantitiesUnknown,
 	parseGuidedProgress,
+	qtyItemsForShoppingReconcile,
 	readGuidedProgressRaw,
 	snapshotMissingTickQuantities,
 	updateGuidedProgress,
 } from "@/lib/guidedShopping";
+import { extrasFromResponse } from "@/lib/planExtras";
 import { readOverallPortions } from "@/lib/portions";
-import { shoppingItemKey } from "@/lib/shoppingListHelpers";
 
 export const LEGACY_TICK_SNAPSHOT_TIMEOUT_MS = 3000;
 
@@ -40,11 +41,7 @@ export async function snapshotLegacyTicksBeforePlanEdit(planId: number): Promise
 		updateGuidedProgress(planId, (prev) =>
 			snapshotMissingTickQuantities(
 				prev,
-				data.items.map((item) => ({
-					key: shoppingItemKey(item),
-					qty: item.qty,
-					isPantry: item.isPantry,
-				})),
+				qtyItemsForShoppingReconcile(data.items, extrasFromResponse(data), prev),
 			),
 		);
 	} catch {

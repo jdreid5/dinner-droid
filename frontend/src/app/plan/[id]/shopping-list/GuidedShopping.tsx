@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ProductChoice } from "@/app/types/recipe";
 import { Badge, Button } from "@/app/components/ui";
 import type { RetailerSlug } from "@/lib/retailer";
+import { formatExtraAmount } from "@/lib/planExtras";
 import {
 	getGuidedScreen,
 	resolveRetailerLink,
@@ -29,9 +30,12 @@ type GuidedShoppingProps = {
 	onReviewSkipped: () => void;
 	onCopy: () => void;
 	onShare: () => void;
+	onRemoveExtra?: (extraId: number) => void;
+	removingExtraId?: number | null;
 };
 
 function quantityLabel(item: KeyedShoppingItem): string | null {
+	if (item.extraId != null) return formatExtraAmount(item);
 	if (item.isPantry || item.qty == null) return null;
 	return item.unit ? `${item.qty} ${item.unit}` : `${item.qty}`;
 }
@@ -51,6 +55,8 @@ export default function GuidedShopping({
 	onReviewSkipped,
 	onCopy,
 	onShare,
+	onRemoveExtra,
+	removingExtraId,
 }: GuidedShoppingProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const [focusGeneration, setFocusGeneration] = useState(0);
@@ -78,7 +84,7 @@ export default function GuidedShopping({
 	const pinnedLabel =
 		link?.pinned && choice ? choice.label?.trim() || choice.product.name?.trim() || null : null;
 	const amount = current ? quantityLabel(current) : null;
-	const needsReview = Boolean(current && reviewKeys?.has(current.key));
+	const needsReview = Boolean(current && current.extraId == null && reviewKeys?.has(current.key));
 
 	return (
 		<div className="mx-auto w-full max-w-md">
@@ -169,6 +175,7 @@ export default function GuidedShopping({
 							{screen.state === "done" && <Badge variant="secondary">Done</Badge>}
 							{needsReview && <Badge variant="accent">Needs another look</Badge>}
 							{current.isPantry && <Badge>Pantry</Badge>}
+							{current.extraId != null && <Badge>Extra</Badge>}
 							{link.pinned && <Badge variant="accent">Pinned</Badge>}
 						</div>
 						<h2
@@ -232,6 +239,18 @@ export default function GuidedShopping({
 						>
 							Back
 						</Button>
+						{current.extraId != null && onRemoveExtra && (
+							<Button
+								variant="outline"
+								size="lg"
+								className="w-full"
+								onClick={() => onRemoveExtra(current.extraId!)}
+								disabled={removingExtraId === current.extraId}
+								aria-label={`Remove ${current.name}`}
+							>
+								{removingExtraId === current.extraId ? "Removing..." : "Remove"}
+							</Button>
+						)}
 					</div>
 				)}
 			</div>

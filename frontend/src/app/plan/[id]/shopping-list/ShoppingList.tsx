@@ -2,13 +2,15 @@
 
 import { Fragment, useState, useEffect, useRef, useSyncExternalStore, useCallback, useMemo } from "react";
 import Link from "next/link";
-import type { PlanItemSummary, ProductChoice, ShoppingListItem } from "@/app/types/recipe";
+import type { PlanExtra, PlanItemSummary, ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 import {
 	ApiError,
+	addPlanExtra,
 	clearProductChoice,
 	getProductChoices,
 	getShoppingList,
 	getUserFacingErrorMessage,
+	removePlanExtra,
 	upsertProductChoice,
 } from "@/lib/api";
 import { useOptionalAuth } from "@/app/context/AuthContext";
@@ -54,6 +56,7 @@ import {
 	markQuantityChecked,
 	parseGuidedProgress,
 	readGuidedProgressRaw,
+	qtyItemsForShoppingReconcile,
 	reconcileShoppingProgress,
 	reviewSkippedItems,
 	subscribeGuidedProgress,
@@ -61,6 +64,14 @@ import {
 	updateGuidedProgress,
 	type GuidedProgress,
 } from "@/lib/guidedShopping";
+import {
+	MAX_EXTRA_AMOUNT_LENGTH,
+	MAX_EXTRA_NAME_LENGTH,
+	extraToShoppingItem,
+	extrasFromResponse,
+	formatExtraAmount,
+	validateExtraDraft,
+} from "@/lib/planExtras";
 import GuidedShopping from "./GuidedShopping";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
@@ -133,6 +144,7 @@ function escapeCsvValue(value: string | number | null | undefined) {
 
 function buildShoppingListCsv(
 	shoppingItems: ShoppingListItem[],
+	extras: PlanExtra[],
 	pantryItems: ShoppingListItem[],
 ) {
 	const rows = [
@@ -141,6 +153,11 @@ function buildShoppingListCsv(
 			item.name,
 			item.qty,
 			item.unit,
+		]),
+		...extras.map((extra) => [
+			extra.name,
+			extra.qtyText ?? "",
+			"",
 		]),
 		...pantryItems.map((item) => [
 			item.name,
@@ -203,9 +220,24 @@ export default function ShoppingList({
 	);
 	const recipes = planItems ?? EMPTY_PLAN_ITEMS;
 	const [items, setItems] = useState<ShoppingListItem[]>([]);
+	const [extras, setExtras] = useState<PlanExtra[]>([]);
+	const extrasRef = useRef<PlanExtra[]>([]);
+	extrasRef.current = extras;
+	const extrasKnownRef = useRef(false);
+	const loadGenerationRef = useRef(0);
+	const mutationGenerationRef = useRef(0);
 	const [loading, setLoading] = useState(true);
+	const [listReady, setListReady] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [listRevision, setListRevision] = useState(0);
+	const [extraName, setExtraName] = useState("");
+	const [extraAmount, setExtraAmount] = useState("");
+	const [extraFormError, setExtraFormError] = useState<string | null>(null);
+	const [addingExtra, setAddingExtra] = useState(false);
+	const addingExtraRef = useRef(false);
+	const [removingExtraId, setRemovingExtraId] = useState<number | null>(null);
+	const extraNameInputRef = useRef<HTMLInputElement | null>(null);
+	const extraRemoveButtonRefs = useRef<Record<number, HTMLButtonElement | null>>({});
 	const refreshAfterPortionSave = useCallback(() => {
 		setError(null);
 		setListRevision((revision) => revision + 1);
@@ -275,28 +307,42 @@ export default function ShoppingList({
 
 	useEffect(() => {
 		let cancelled = false;
+		const loadGeneration = ++loadGenerationRef.current;
+		const mutationAtStart = mutationGenerationRef.current;
 		getShoppingList(planId, portions)
 			.then((data) => {
-				if (cancelled) return;
+				if (cancelled || loadGeneration !== loadGenerationRef.current) return;
 				setItems(data.items);
+				const responseExtras = extrasFromResponse(data);
+				const mutationDuringLoad = mutationGenerationRef.current !== mutationAtStart;
+				let extrasForReconcile: PlanExtra[] | undefined;
+				if (mutationDuringLoad) {
+					extrasForReconcile = extrasKnownRef.current ? extrasRef.current : responseExtras;
+				} else if (responseExtras === undefined) {
+					extrasForReconcile = undefined;
+					if (!extrasKnownRef.current) {
+						setExtras([]);
+					}
+				} else {
+					extrasForReconcile = responseExtras;
+					extrasKnownRef.current = true;
+					setExtras(responseExtras);
+				}
 				updateGuidedProgress(planId, (prev) =>
 					reconcileShoppingProgress(
 						prev,
-						data.items.map((item) => ({
-							key: shoppingItemKey(item),
-							qty: item.qty,
-							isPantry: item.isPantry,
-						})),
+						qtyItemsForShoppingReconcile(data.items, extrasForReconcile, prev),
 					),
 				);
 				setError(null);
+				setListReady(true);
 			})
 			.catch((err: unknown) => {
-				if (cancelled) return;
+				if (cancelled || loadGeneration !== loadGenerationRef.current) return;
 				setError(err instanceof Error ? err.message : "Something went wrong");
 			})
 			.finally(() => {
-				if (!cancelled) {
+				if (!cancelled && loadGeneration === loadGenerationRef.current) {
 					setLoading(false);
 				}
 			});
@@ -343,17 +389,32 @@ export default function ShoppingList({
 		}
 	}, [editingKey]);
 
+	const extraItems = useMemo(() => extras.map(extraToShoppingItem), [extras]);
+	const listItems = useMemo(() => [...items, ...extraItems], [items, extraItems]);
 	const shoppingItems = items.filter((i) => !i.isPantry);
-	const grouped = useMemo(() => groupShoppingList(items), [items]);
+	const grouped = useMemo(() => groupShoppingList(listItems), [listItems]);
 	const pantryItems = grouped.pantryItems;
 	const keyedVisible = useMemo(
-		() => toKeyedShoppingItems(items, hidePantry),
-		[items, hidePantry],
+		() => toKeyedShoppingItems(listItems, hidePantry),
+		[listItems, hidePantry],
 	);
-	const canExportCsv = !loading && !error && items.length > 0;
+	const canExportCsv = !loading && !error && (items.length > 0 || extras.length > 0);
 	const canShare = shouldUseShare();
+	const showList = listReady && !error && (items.length > 0 || extras.length > 0);
 
-	const qtyForKey = (key: string) => items.find((item) => itemKey(item) === key)?.qty ?? null;
+	const qtyForKey = (key: string) => {
+		if (key.startsWith("extra:")) return null;
+		return items.find((item) => itemKey(item) === key)?.qty ?? null;
+	};
+
+	const reconcileCurrentList = (nextItems: ShoppingListItem[], nextExtras: PlanExtra[]) => {
+		updateGuidedProgress(planId, (prev) =>
+			reconcileShoppingProgress(
+				prev,
+				qtyItemsForShoppingReconcile(nextItems, nextExtras, prev),
+			),
+		);
+	};
 
 	const toggleItem = (key: string) => {
 		updateGuidedProgress(planId, (prev) => {
@@ -365,7 +426,7 @@ export default function ShoppingList({
 
 	const guidedListText = () => {
 		const parts = filterPantryItems(items, hidePantry);
-		return buildPlainTextList(parts.shoppingItems, parts.pantryItems, portions);
+		return buildPlainTextList(parts.shoppingItems, parts.pantryItems, portions, extras);
 	};
 
 	const handleGuidedCopy = async () => {
@@ -399,6 +460,10 @@ export default function ShoppingList({
 	const incrementPortions = () => updatePortions(portions + 1);
 
 	const formatQty = (item: ShoppingListItem) => {
+		if (item.extraId != null) {
+			const amount = formatExtraAmount(item);
+			return amount ? `${amount} ${item.name}` : item.name;
+		}
 		const unit = item.unit ? ` ${item.unit}` : "";
 		if (item.isPantry) {
 			return `${item.name}`;
@@ -407,7 +472,7 @@ export default function ShoppingList({
 	};
 
 	const handleExportCsv = () => {
-		const csv = buildShoppingListCsv(shoppingItems, pantryItems);
+		const csv = buildShoppingListCsv(shoppingItems, extras, pantryItems);
 		const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
@@ -423,7 +488,7 @@ export default function ShoppingList({
 	const handleCopyText = async () => {
 		const allShoppingItems = items.filter((i) => !i.isPantry);
 		const allPantryItems = items.filter((i) => i.isPantry);
-		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
+		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions, extras);
 		const copied = await copyListText(text);
 		if (!copied) console.error("Failed to copy");
 	};
@@ -431,7 +496,7 @@ export default function ShoppingList({
 	const handleShare = async () => {
 		const allShoppingItems = items.filter((i) => !i.isPantry);
 		const allPantryItems = items.filter((i) => i.isPantry);
-		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
+		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions, extras);
 		if (navigator.share) {
 			try {
 				await navigator.share({
@@ -558,6 +623,82 @@ export default function ShoppingList({
 		}
 	};
 
+	const focusAfterExtraChange = (preferredId?: number) => {
+		queueMicrotask(() => {
+			if (preferredId != null) {
+				extraRemoveButtonRefs.current[preferredId]?.focus({ preventScroll: true });
+				return;
+			}
+			extraNameInputRef.current?.focus({ preventScroll: true });
+		});
+	};
+
+	const handleAddExtra = async (event: React.FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		if (addingExtraRef.current) return;
+		const validated = validateExtraDraft(extraName, extraAmount, extras);
+		if (!validated.ok) {
+			setExtraFormError(validated.error);
+			extraNameInputRef.current?.focus({ preventScroll: true });
+			return;
+		}
+
+		addingExtraRef.current = true;
+		setAddingExtra(true);
+		setExtraFormError(null);
+		try {
+			const { extra } = await addPlanExtra(planId, {
+				name: validated.name,
+				qtyText: validated.qtyText,
+			});
+			mutationGenerationRef.current += 1;
+			extrasKnownRef.current = true;
+			const nextExtras = extrasRef.current.some((existing) => existing.id === extra.id)
+				? extrasRef.current
+				: [...extrasRef.current, extra];
+			extrasRef.current = nextExtras;
+			setExtras(nextExtras);
+			reconcileCurrentList(items, nextExtras);
+			setExtraName("");
+			setExtraAmount("");
+			setLiveAnnouncement(`Added ${extra.name} to the shopping list.`);
+			focusAfterExtraChange();
+		} catch (err) {
+			setExtraFormError(getUserFacingErrorMessage(err, "Could not add that extra."));
+			extraNameInputRef.current?.focus({ preventScroll: true });
+		} finally {
+			addingExtraRef.current = false;
+			setAddingExtra(false);
+		}
+	};
+
+	const handleRemoveExtra = async (extraId: number) => {
+		if (removingExtraId !== null) return;
+		const currentIndex = extras.findIndex((extra) => extra.id === extraId);
+		const neighbourId =
+			extras[currentIndex + 1]?.id ?? extras[currentIndex - 1]?.id ?? undefined;
+		setRemovingExtraId(extraId);
+		setExtraFormError(null);
+		try {
+			await removePlanExtra(planId, extraId);
+			mutationGenerationRef.current += 1;
+			const nextExtras = extrasRef.current.filter((extra) => extra.id !== extraId);
+			extrasRef.current = nextExtras;
+			setExtras(nextExtras);
+			reconcileCurrentList(items, nextExtras);
+			const removed = extras.find((extra) => extra.id === extraId);
+			setLiveAnnouncement(
+				removed ? `Removed ${removed.name} from the shopping list.` : "Removed extra.",
+			);
+			focusAfterExtraChange(neighbourId);
+		} catch (err) {
+			setExtraFormError(getUserFacingErrorMessage(err, "Could not remove that extra."));
+			extraRemoveButtonRefs.current[extraId]?.focus({ preventScroll: true });
+		} finally {
+			setRemovingExtraId(null);
+		}
+	};
+
 	const renderSection = (title: string, sectionItems: ShoppingListItem[]) => {
 		if (sectionItems.length === 0) return null;
 
@@ -570,9 +711,9 @@ export default function ShoppingList({
 					{sectionItems.map((item) => {
 						const key = itemKey(item);
 						const isChecked = checked.has(key);
-						const needsReview = reviewKeys.has(key);
+						const needsReview = item.extraId == null && reviewKeys.has(key);
 						const ingredientId = item.ingredientId;
-						const canPin = isShopMode && isSignedIn && ingredientId !== undefined;
+						const canPin = isShopMode && isSignedIn && ingredientId !== undefined && item.extraId == null;
 						const rawChoice =
 							canPin && ingredientId !== undefined
 								? activeChoices[ingredientId]
@@ -617,6 +758,23 @@ export default function ShoppingList({
 									</label>
 									{needsReview && (
 										<Badge variant="accent">Needs another look</Badge>
+									)}
+									{item.extraId != null && <Badge>Extra</Badge>}
+									{item.extraId != null && (
+										<button
+											ref={(el) => {
+												extraRemoveButtonRefs.current[item.extraId!] = el;
+											}}
+											type="button"
+											onClick={() => {
+												void handleRemoveExtra(item.extraId!);
+											}}
+											disabled={removingExtraId === item.extraId}
+											aria-label={`Remove ${item.name}`}
+											className="cursor-pointer rounded px-1.5 py-0.5 text-xs text-muted underline hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:opacity-50"
+										>
+											{removingExtraId === item.extraId ? "Removing..." : "Remove"}
+										</button>
 									)}
 									{isShopMode && (
 										<div className="flex flex-wrap items-center gap-2">
@@ -784,7 +942,7 @@ export default function ShoppingList({
 		);
 	};
 
-	const { totalItems, checkedCount } = calculateProgress(items, checked, hidePantry, itemKey);
+	const { totalItems, checkedCount } = calculateProgress(listItems, checked, hidePantry, itemKey);
 
 	return (
 		<div>
@@ -1006,11 +1164,76 @@ export default function ShoppingList({
 				</p>
 			)}
 
-			{!loading && !error && items.length === 0 && (
+			{listReady && !error && (
+				<form
+					onSubmit={(event) => {
+						void handleAddExtra(event);
+					}}
+					className="mb-6 rounded-md border border-border bg-surface p-3"
+					aria-labelledby="add-extra-heading"
+				>
+					<h2 id="add-extra-heading" className="mb-2 text-sm font-medium text-ink">
+						Add an extra
+					</h2>
+					<div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+						<div className="min-w-0 flex-1">
+							<label htmlFor="extra-name" className="mb-1 block text-xs font-medium text-ink">
+								Item name
+							</label>
+							<Input
+								ref={extraNameInputRef}
+								id="extra-name"
+								type="text"
+								name="extra-name"
+								autoComplete="off"
+								maxLength={MAX_EXTRA_NAME_LENGTH}
+								value={extraName}
+								onChange={(event) => setExtraName(event.target.value)}
+								aria-invalid={Boolean(extraFormError)}
+								aria-describedby={extraFormError ? "extra-form-error" : undefined}
+							/>
+						</div>
+						<div className="sm:w-40">
+							<label htmlFor="extra-amount" className="mb-1 block text-xs font-medium text-ink">
+								Amount (optional)
+							</label>
+							<Input
+								id="extra-amount"
+								type="text"
+								name="extra-amount"
+								autoComplete="off"
+								maxLength={MAX_EXTRA_AMOUNT_LENGTH}
+								value={extraAmount}
+								onChange={(event) => setExtraAmount(event.target.value)}
+								placeholder="e.g. 2 pints"
+							/>
+						</div>
+						<Button
+							type="submit"
+							size="sm"
+							className="min-h-11 sm:mb-0"
+							disabled={addingExtra}
+						>
+							{addingExtra ? "Adding..." : "Add"}
+						</Button>
+					</div>
+					{extraFormError && (
+						<p
+							id="extra-form-error"
+							role="alert"
+							className="mt-2 text-sm text-red-600 dark:text-red-400"
+						>
+							{extraFormError}
+						</p>
+					)}
+				</form>
+			)}
+
+			{!loading && !error && listReady && items.length === 0 && extras.length === 0 && (
 				<p className="py-4 text-sm text-muted">No ingredients found for this plan.</p>
 			)}
 
-			{!loading && !error && items.length > 0 && (
+			{showList && (
 				viewMode === "shop" && shopLayout === "guided" ? (
 					<GuidedShopping
 						items={keyedVisible}
@@ -1035,6 +1258,10 @@ export default function ShoppingList({
 						onShare={() => {
 							void handleGuidedShare();
 						}}
+						onRemoveExtra={(extraId) => {
+							void handleRemoveExtra(extraId);
+						}}
+						removingExtraId={removingExtraId}
 					/>
 				) : (
 					<>

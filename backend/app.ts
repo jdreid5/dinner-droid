@@ -86,6 +86,14 @@ import {
 	PHOTO_STORAGE_UNCONFIGURED_ERROR,
 	type PhotoStorage,
 } from "./lib/recipePhotoStorage";
+import {
+	EXTRA_DUPLICATE_ERROR,
+	EXTRA_LIMIT_ERROR,
+	EXTRA_NOT_FOUND_ERROR,
+	MAX_PLAN_EXTRAS,
+	serializePlanExtra,
+	validatePlanExtraBody,
+} from "./lib/planExtras";
 
 export const GENERIC_SERVER_ERROR = "Internal server error";
 export const SIGNUP_ACCEPTED_MESSAGE =
@@ -130,6 +138,8 @@ export const DEFAULT_RECIPE_IMPORT_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const DEFAULT_RECIPE_IMPORT_MAX = 20;
 export const DEFAULT_RECIPE_PHOTO_WINDOW_MS = 60 * 60 * 1000; // 1 hour
 export const DEFAULT_RECIPE_PHOTO_MAX = 20;
+export const DEFAULT_PLAN_EXTRA_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
+export const DEFAULT_PLAN_EXTRA_MAX = 60;
 export const DEFAULT_PLAN_WIDE_PORTIONS = 2;
 export const MAX_INGREDIENT_ID_FILTER = 200;
 
@@ -170,6 +180,11 @@ export type RecipePhotoRateLimitOptions = {
 	max?: number;
 };
 
+export type PlanExtraRateLimitOptions = {
+	windowMs?: number;
+	max?: number;
+};
+
 export type RecipeWriteOptions = UserRecipeWriteHooks & {
 	indexRecipe?: (prisma: PrismaClient, recipeId: number) => Promise<void>;
 	deleteUserPhotoFiles?: (files: UserPhotoFileRef[]) => Promise<void>;
@@ -197,6 +212,7 @@ export type CreateAppOptions = {
 	ingredientSearchRateLimit?: IngredientSearchRateLimitOptions;
 	recipeImportRateLimit?: RecipeImportRateLimitOptions;
 	recipePhotoRateLimit?: RecipePhotoRateLimitOptions;
+	planExtraRateLimit?: PlanExtraRateLimitOptions;
 	/** Test seam. Replaces DNS and the socket for POST /api/recipes/import. */
 	recipeImportFetch?: SafeFetchOptions;
 	recipeWrites?: RecipeWriteOptions;
@@ -1130,6 +1146,15 @@ export function createApp(options: CreateAppOptions = {}): Express {
 		message: { error: "Too many photo uploads. Please try again later." },
 	});
 
+	const planExtraLimiter = rateLimit({
+		windowMs: options.planExtraRateLimit?.windowMs ?? DEFAULT_PLAN_EXTRA_WINDOW_MS,
+		limit: options.planExtraRateLimit?.max ?? DEFAULT_PLAN_EXTRA_MAX,
+		standardHeaders: "draft-8",
+		legacyHeaders: false,
+		keyGenerator: recipeWriteRateLimitKey,
+		message: { error: "Too many shopping list extras. Please try again later." },
+	});
+
 	const photoStorage = options.photoStorage ?? createTigrisPhotoStorage(env);
 	const photoUpload = multer({
 		storage: multer.memoryStorage(),
@@ -1964,8 +1989,11 @@ export function createApp(options: CreateAppOptions = {}): Express {
 				return res.status(403).json({ error: "Forbidden" });
 			}
 
-			const deletedPlan = await prisma.plan.delete({
-				where: { id },
+			const deletedPlan = await prisma.$transaction(async (tx) => {
+				await tx.planExtraItem.deleteMany({ where: { planId: id } });
+				return tx.plan.delete({
+					where: { id },
+				});
 			});
 
 			return res.json({ ok: true, id: deletedPlan.id });
@@ -2004,6 +2032,10 @@ export function createApp(options: CreateAppOptions = {}): Express {
 							},
 						},
 					},
+					extras: {
+						orderBy: { createdAt: "asc" },
+						select: { id: true, name: true, qtyText: true },
+					},
 				},
 			});
 
@@ -2018,11 +2050,121 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			const visibleItems = plan.items.filter((item) =>
 				canViewRecipe(recipeViewer(req), item.recipe, builtinRecipeAllowlist),
 			);
-			return res.json({ items: aggregateShoppingList(visibleItems, planWidePortions) });
+			return res.json({
+				items: aggregateShoppingList(visibleItems, planWidePortions),
+				extras: plan.extras.map(serializePlanExtra),
+			});
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/plans/:id/shopping-list", true);
 		}
 	});
+
+	app.post(
+		"/api/plans/:id/extras",
+		authenticate,
+		planExtraLimiter,
+		async (req: Request, res: Response) => {
+			try {
+				const id = parseRouteId(req.params.id);
+				if (id === null) {
+					return res.status(400).json({ error: "Invalid plan ID" });
+				}
+
+				const owned = await loadOwnedPlan(id, req.auth!.user.id);
+				if (!owned.ok) {
+					return res.status(owned.status).json({ error: owned.error });
+				}
+
+				const validated = validatePlanExtraBody(req.body);
+				if (!validated.ok) {
+					return res.status(400).json({ error: validated.error });
+				}
+
+				try {
+					const outcome = await prisma.$transaction(async (tx) => {
+						const extraCount = await tx.planExtraItem.count({ where: { planId: id } });
+						if (extraCount >= MAX_PLAN_EXTRAS) {
+							return { ok: false as const, status: 400 as const, error: EXTRA_LIMIT_ERROR };
+						}
+
+						const created = await tx.planExtraItem.create({
+							data: {
+								planId: id,
+								name: validated.extra.name,
+								nameKey: validated.extra.nameKey,
+								qtyText: validated.extra.qtyText,
+							},
+							select: { id: true, name: true, qtyText: true },
+						});
+						return { ok: true as const, extra: created };
+					});
+					if (!outcome.ok) {
+						return res.status(outcome.status).json({ error: outcome.error });
+					}
+					return res.status(201).json({ extra: serializePlanExtra(outcome.extra) });
+				} catch (createErr: unknown) {
+					const code =
+						typeof createErr === "object" && createErr !== null && "code" in createErr
+							? (createErr as { code?: unknown }).code
+							: undefined;
+					if (code === "P2002") {
+						return res.status(409).json({ error: EXTRA_DUPLICATE_ERROR });
+					}
+					throw createErr;
+				}
+			} catch (err: unknown) {
+				return sendServerError(res, err, "POST /api/plans/:id/extras", true);
+			}
+		},
+	);
+
+	app.delete(
+		"/api/plans/:id/extras/:extraId",
+		authenticate,
+		planExtraLimiter,
+		async (req: Request, res: Response) => {
+			try {
+				const id = parseRouteId(req.params.id);
+				if (id === null) {
+					return res.status(400).json({ error: "Invalid plan ID" });
+				}
+				const extraId = parseRouteId(req.params.extraId);
+				if (extraId === null) {
+					return res.status(400).json({ error: "Invalid extra ID" });
+				}
+
+				const owned = await loadOwnedPlan(id, req.auth!.user.id);
+				if (!owned.ok) {
+					return res.status(owned.status).json({ error: owned.error });
+				}
+
+				const existing = await prisma.planExtraItem.findUnique({
+					where: { id: extraId },
+					select: { id: true, planId: true },
+				});
+				if (!existing || existing.planId !== id) {
+					return res.status(404).json({ error: EXTRA_NOT_FOUND_ERROR });
+				}
+
+				try {
+					await prisma.planExtraItem.delete({ where: { id: extraId } });
+				} catch (deleteErr: unknown) {
+					const code =
+						typeof deleteErr === "object" && deleteErr !== null && "code" in deleteErr
+							? (deleteErr as { code?: unknown }).code
+							: undefined;
+					if (code === "P2025") {
+						return res.status(404).json({ error: EXTRA_NOT_FOUND_ERROR });
+					}
+					throw deleteErr;
+				}
+
+				return res.json({ ok: true, id: extraId });
+			} catch (err: unknown) {
+				return sendServerError(res, err, "DELETE /api/plans/:id/extras/:extraId", true);
+			}
+		},
+	);
 
 	// ----- Favourites Routes -----
 	app.get("/api/favourites", authenticate, async (req: Request, res: Response) => {

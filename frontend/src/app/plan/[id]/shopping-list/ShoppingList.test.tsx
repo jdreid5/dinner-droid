@@ -1040,6 +1040,7 @@ describe("ShoppingList", () => {
 			await screen.findByText(/2 onions/i);
 
 			expect(screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent)).toEqual([
+				"Add an extra",
 				"Fruit and veg",
 				"Meat and fish",
 				"Pantry Ingredients",
@@ -1067,6 +1068,7 @@ describe("ShoppingList", () => {
 
 			const headings = () => screen.getAllByRole("heading", { level: 2 }).map((heading) => heading.textContent);
 			expect(headings()).toEqual([
+				"Add an extra",
 				"Fruit and veg",
 				"Meat and fish",
 				"Dairy and eggs",
@@ -1082,6 +1084,7 @@ describe("ShoppingList", () => {
 
 			await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
 			expect(headings()).toEqual([
+				"Add an extra",
 				"Fruit and veg",
 				"Meat and fish",
 				"Dairy and eggs",
