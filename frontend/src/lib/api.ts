@@ -190,6 +190,67 @@ export async function createPlan(
 	return res.json();
 }
 
+export async function updatePlan(
+	planId: string | number,
+	body: { startsOn?: string; notes?: string | null },
+): Promise<Plan> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}`, {
+		method: "PATCH",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify(body),
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to update plan");
+	}
+	return res.json();
+}
+
+export async function addPlanItem(planId: string | number, recipeId: number): Promise<Plan> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}/items`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify({ recipeId }),
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to add recipe");
+	}
+	return res.json();
+}
+
+export async function removePlanItem(
+	planId: string | number,
+	recipeId: number,
+): Promise<Plan> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}/items/${recipeId}`, {
+		method: "DELETE",
+		headers: { ...(await authHeaders()) },
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to remove recipe");
+	}
+	return res.json();
+}
+
+export async function swapPlanItem(
+	planId: string | number,
+	recipeId: number,
+	replacementRecipeId: number,
+): Promise<Plan> {
+	const res = await fetch(`${getApiBase()}/api/plans/${planId}/items/${recipeId}/swap`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json", ...(await authHeaders()) },
+		body: JSON.stringify({ recipeId: replacementRecipeId }),
+		credentials: "same-origin",
+	});
+	if (!res.ok) {
+		throw await apiError(res, "Failed to swap recipe");
+	}
+	return res.json();
+}
+
 export async function updatePlanItemPortions(
 	planId: string | number,
 	recipeId: number,

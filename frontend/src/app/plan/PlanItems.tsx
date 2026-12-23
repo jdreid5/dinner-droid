@@ -14,6 +14,7 @@ import {
 	readOverallPortions,
 	subscribeOverallPortions,
 } from "@/lib/portions";
+import { Button } from "@/app/components/ui";
 import RecipePortionControl from "./RecipePortionControl";
 import { usePlanItemPortions } from "./usePlanItemPortions";
 
@@ -46,9 +47,19 @@ function rowClass(override: boolean) {
 export default function PlanItems({
 	planId,
 	items,
+	onRemove,
+	onSwap,
+	canRemove = true,
+	busyRecipeId = null,
+	actionsDisabled = false,
 }: {
 	planId: number;
 	items: PlanItemSummary[];
+	onRemove?: (recipeId: number) => void;
+	onSwap?: (recipeId: number) => void;
+	canRemove?: boolean;
+	busyRecipeId?: number | null;
+	actionsDisabled?: boolean;
 }) {
 	const editor = usePlanItemPortions(planId, items);
 	const overallPortions = useSyncExternalStore(
@@ -87,6 +98,7 @@ export default function PlanItems({
 				return (
 					<li
 						key={item.recipeId}
+						data-plan-recipe-id={item.recipeId}
 						data-portion-override={override ? "true" : "false"}
 						className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-3 ${rowClass(override)}`}
 					>
@@ -130,6 +142,32 @@ export default function PlanItems({
 							error={editor.errorFor(item.recipeId)}
 							onChange={(next) => editor.setPortions(item.recipeId, next)}
 						/>
+						{onSwap && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								className="min-h-11"
+								disabled={actionsDisabled || busyRecipeId === item.recipeId}
+								onClick={() => onSwap(item.recipeId)}
+								aria-label={`Swap ${item.title}`}
+							>
+								Swap
+							</Button>
+						)}
+						{onRemove && (
+							<Button
+								type="button"
+								variant="outline"
+								size="sm"
+								className="min-h-11"
+								disabled={!canRemove || actionsDisabled || busyRecipeId === item.recipeId}
+								onClick={() => onRemove(item.recipeId)}
+								aria-label={`Remove ${item.title}`}
+							>
+								Remove
+							</Button>
+						)}
 					</li>
 				);
 			})}

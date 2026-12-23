@@ -17,6 +17,24 @@ export type GuidedProgress = {
 	skipped: string[];
 	cursorKey: string | null;
 	phase: GuidedPhase;
+	/** Quantity recorded when the item was ticked. Missing on ticks saved before this field existed. */
+	checkedQty: Record<string, number | null>;
+	/** Last quantity shown for each key, used to notice an increase after a plan edit. */
+	lastSeenQty: Record<string, number | null>;
+	/** Keys whose amount went up after they were ticked. */
+	review: string[];
+	/**
+	 * Old-format ticks whose starting amount could not be recorded before a plan
+	 * edit. Shown as needing another look the next time the list opens.
+	 */
+	unknownQty: string[];
+};
+
+export type ShoppingQtyItem = {
+	key: string;
+	qty: number | null;
+	/** Pantry rows show the name only, so a quantity change is not an increase. */
+	isPantry?: boolean;
 };
 
 export type GuidedItem = { key: string };
@@ -54,7 +72,23 @@ export function guidedProgressStorageKey(planId: number): string {
 }
 
 export function emptyGuidedProgress(): GuidedProgress {
-	return { done: [], skipped: [], cursorKey: null, phase: "shop" };
+	return {
+		done: [],
+		skipped: [],
+		cursorKey: null,
+		phase: "shop",
+		checkedQty: {},
+		lastSeenQty: {},
+		review: [],
+		unknownQty: [],
+	};
+}
+
+function isQtyMap(value: unknown): value is Record<string, number | null> {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	return Object.values(value as Record<string, unknown>).every(
+		(entry) => entry === null || (typeof entry === "number" && Number.isFinite(entry)),
+	);
 }
 
 export function serializeGuidedProgress(progress: GuidedProgress): string {
@@ -63,6 +97,10 @@ export function serializeGuidedProgress(progress: GuidedProgress): string {
 		skipped: progress.skipped,
 		cursorKey: progress.cursorKey,
 		phase: progress.phase,
+		checkedQty: progress.checkedQty,
+		lastSeenQty: progress.lastSeenQty,
+		review: progress.review,
+		unknownQty: progress.unknownQty ?? [],
 	});
 }
 
@@ -89,10 +127,201 @@ export function parseGuidedProgress(raw: string): GuidedProgress {
 			record.phase === "review" || record.phase === "finished" || record.phase === "shop"
 				? record.phase
 				: "shop";
-		return { done, skipped, cursorKey, phase };
+		const checkedQty = isQtyMap(record.checkedQty) ? { ...record.checkedQty } : {};
+		const lastSeenQty = isQtyMap(record.lastSeenQty) ? { ...record.lastSeenQty } : {};
+		const review = isStringArray(record.review) ? [...new Set(record.review)] : [];
+		const unknownQty = isStringArray(record.unknownQty) ? [...new Set(record.unknownQty)] : [];
+		return { done, skipped, cursorKey, phase, checkedQty, lastSeenQty, review, unknownQty };
 	} catch {
 		return emptyGuidedProgress();
 	}
+}
+
+export function quantityIncreased(
+	previous: number | null | undefined,
+	current: number | null,
+): boolean {
+	if (previous === undefined) return false;
+	if (typeof previous === "number" && typeof current === "number") {
+		return current > previous;
+	}
+	if (previous === null && typeof current === "number" && current > 0) {
+		return true;
+	}
+	return false;
+}
+
+function omitKey<T>(record: Record<string, T>, key: string): Record<string, T> {
+	if (!(key in record)) return record;
+	const next = { ...record };
+	delete next[key];
+	return next;
+}
+
+/** Ticked keys saved before quantities were stored. */
+export function doneKeysMissingQty(progress: GuidedProgress): string[] {
+	return progress.done.filter((key) => !(key in progress.checkedQty));
+}
+
+/** Record current amounts for old-format ticks without changing which items are ticked. */
+export function snapshotMissingTickQuantities(
+	progress: GuidedProgress,
+	items: ShoppingQtyItem[],
+): GuidedProgress {
+	const byKey = new Map(items.map((item) => [item.key, item]));
+	const checkedQty = { ...progress.checkedQty };
+	const lastSeenQty = { ...progress.lastSeenQty };
+	const unknown = new Set(progress.unknownQty ?? []);
+	for (const key of doneKeysMissingQty(progress)) {
+		if (unknown.has(key)) continue;
+		const item = byKey.get(key);
+		if (!item) continue;
+		checkedQty[key] = item.qty;
+		lastSeenQty[key] = item.qty;
+	}
+	return {
+		...progress,
+		checkedQty,
+		lastSeenQty,
+		unknownQty: [...unknown],
+	};
+}
+
+/** Remember that old-format ticks have no known starting amount. Does not untick them. */
+export function markMissingTickQuantitiesUnknown(progress: GuidedProgress): GuidedProgress {
+	return {
+		...progress,
+		unknownQty: [...new Set([...(progress.unknownQty ?? []), ...doneKeysMissingQty(progress)])],
+	};
+}
+
+/**
+ * Keep ticks for unchanged items. Drop ticks for ingredients that left the list.
+ * If a ticked item now needs a larger amount, clear the tick and mark it for
+ * another look, keeping the quantity that was ticked so a later drop can restore
+ * it. Legacy ticks that only stored name and unit keep working: the first load
+ * records the current amount without unchecking, unless a plan edit happened
+ * before that load and the starting amount is unknown.
+ */
+export function reconcileShoppingProgress(
+	progress: GuidedProgress,
+	items: ShoppingQtyItem[],
+): GuidedProgress {
+	const current = new Map(items.map((item) => [item.key, item.qty]));
+	const keep = (key: string) => current.has(key);
+
+	let done = progress.done.filter(keep);
+	let skipped = progress.skipped.filter(keep);
+	let review = progress.review.filter(keep);
+	let unknownQty = (progress.unknownQty ?? []).filter(keep);
+	let checkedQty = { ...progress.checkedQty };
+	const lastSeenQty: Record<string, number | null> = {};
+
+	for (const item of items) {
+		lastSeenQty[item.key] = item.qty;
+		const pantry = item.isPantry === true;
+		const ticked = done.includes(item.key);
+		const flagged = review.includes(item.key);
+
+		if (pantry) {
+			if (!ticked && flagged) {
+				done = done.includes(item.key) ? done : [...done, item.key];
+				review = review.filter((key) => key !== item.key);
+			}
+			if (done.includes(item.key) && !(item.key in checkedQty)) {
+				checkedQty[item.key] = item.qty;
+			}
+			unknownQty = unknownQty.filter((key) => key !== item.key);
+			if (!done.includes(item.key) && !review.includes(item.key)) {
+				checkedQty = omitKey(checkedQty, item.key);
+			}
+			continue;
+		}
+
+		if (ticked && unknownQty.includes(item.key) && !(item.key in checkedQty)) {
+			done = done.filter((key) => key !== item.key);
+			skipped = skipped.filter((key) => key !== item.key);
+			review = review.includes(item.key) ? review : [...review, item.key];
+			unknownQty = unknownQty.filter((key) => key !== item.key);
+			continue;
+		}
+
+		if (!ticked) {
+			if (
+				flagged &&
+				item.key in checkedQty &&
+				!quantityIncreased(checkedQty[item.key], item.qty)
+			) {
+				done = [...done, item.key];
+				review = review.filter((key) => key !== item.key);
+				continue;
+			}
+			if (!flagged) {
+				checkedQty = omitKey(checkedQty, item.key);
+			}
+			continue;
+		}
+
+		const baseline =
+			item.key in checkedQty
+				? checkedQty[item.key]
+				: item.key in progress.lastSeenQty
+					? progress.lastSeenQty[item.key]
+					: undefined;
+
+		if (quantityIncreased(baseline, item.qty)) {
+			done = done.filter((key) => key !== item.key);
+			skipped = skipped.filter((key) => key !== item.key);
+			review = review.includes(item.key) ? review : [...review, item.key];
+			if (!(item.key in checkedQty) && baseline !== undefined) {
+				checkedQty[item.key] = baseline;
+			}
+			continue;
+		}
+
+		if (!(item.key in checkedQty)) {
+			checkedQty[item.key] = item.qty;
+		}
+	}
+
+	for (const key of Object.keys(checkedQty)) {
+		if (!current.has(key) || (!done.includes(key) && !review.includes(key))) {
+			checkedQty = omitKey(checkedQty, key);
+		}
+	}
+
+	let phase = progress.phase;
+	let cursorKey = progress.cursorKey && current.has(progress.cursorKey) ? progress.cursorKey : null;
+	const pending = items.find(
+		(item) => !done.includes(item.key) && !skipped.includes(item.key),
+	);
+	if (phase === "finished" && pending) {
+		phase = "shop";
+		cursorKey = pending.key;
+	} else if (
+		items.length > 0 &&
+		items.every((item) => done.includes(item.key)) &&
+		review.length === 0
+	) {
+		phase = "finished";
+		cursorKey = null;
+	}
+
+	return { done, skipped, cursorKey, phase, checkedQty, lastSeenQty, review, unknownQty };
+}
+
+export function markQuantityChecked(
+	progress: GuidedProgress,
+	key: string,
+	qty: number | null,
+): GuidedProgress {
+	return {
+		...progress,
+		checkedQty: { ...progress.checkedQty, [key]: qty },
+		review: progress.review.filter((existing) => existing !== key),
+		unknownQty: (progress.unknownQty ?? []).filter((existing) => existing !== key),
+		lastSeenQty: { ...progress.lastSeenQty, [key]: qty },
+	};
 }
 
 export function resetGuidedProgressCache() {
@@ -253,7 +482,12 @@ export function getGuidedScreen<T extends GuidedItem>(
 	progress: GuidedProgress,
 ): GuidedScreen<T> {
 	if (visible.length === 0) return { kind: "empty" };
-	if (progress.phase === "finished") return finishedScreen(visible, progress);
+	if (progress.phase === "finished") {
+		const pendingIndex = visible.findIndex(
+			(item) => !progress.done.includes(item.key) && !isOpenSkip(progress, item.key),
+		);
+		if (pendingIndex === -1) return finishedScreen(visible, progress);
+	}
 
 	if (progress.cursorKey) {
 		const index = visible.findIndex((item) => item.key === progress.cursorKey);
@@ -335,6 +569,7 @@ export function markItemDone<T extends GuidedItem>(
 			...progress,
 			done: withKey(progress.done, key),
 			skipped: withoutKey(progress.skipped, key),
+			review: withoutKey(progress.review, key),
 		},
 		key,
 	);
@@ -392,10 +627,13 @@ export function applyChecklistToggle<T extends GuidedItem>(
 ): GuidedProgress {
 	if (!isChecked) {
 		const done = withoutKey(progress.done, key);
+		const checkedQty = omitKey(progress.checkedQty, key);
+		const review = withoutKey(progress.review, key);
+		const unknownQty = withoutKey(progress.unknownQty ?? [], key);
 		if (progress.phase === "finished") {
-			return showItem({ ...progress, done }, key, "shop");
+			return showItem({ ...progress, done, checkedQty, review, unknownQty }, key, "shop");
 		}
-		return { ...progress, done };
+		return { ...progress, done, checkedQty, review, unknownQty };
 	}
 
 	const screen = getGuidedScreen(visible, progress);
@@ -407,6 +645,7 @@ export function applyChecklistToggle<T extends GuidedItem>(
 		...progress,
 		done: withKey(progress.done, key),
 		skipped: withoutKey(progress.skipped, key),
+		review: withoutKey(progress.review, key),
 	};
 	const stillPending = visible.some(
 		(item) => !updated.done.includes(item.key) && !isOpenSkip(updated, item.key),

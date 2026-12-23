@@ -104,6 +104,15 @@ export const MAX_PLAN_ITEM_PORTIONS = 20;
 export const PLAN_ITEM_PORTIONS_ERROR = "portions must be an integer from 1 to 20, or null";
 export const PLAN_ITEM_PORTIONS_ARRAY_ERROR =
 	"portions must be an array of the same length as recipeIds";
+export const PLAN_STARTS_ON_ERROR = "startsOn must be a valid date";
+export const PLAN_NOTES_ERROR = "notes must be a string";
+export const PLAN_UPDATE_EMPTY_ERROR = "startsOn or notes is required";
+export const PLAN_ITEM_RECIPE_ID_ERROR = "recipeId is required (positive integer)";
+export const PLAN_DUPLICATE_RECIPE_ERROR = "That recipe is already in this plan";
+export const PLAN_LAST_RECIPE_ERROR =
+	"A plan must keep at least one recipe. Delete the plan instead.";
+export const PLAN_RECIPE_LIMIT_ERROR = `A plan cannot contain more than ${MAX_PLAN_RECIPES} recipes`;
+export const PLAN_ITEM_NOT_FOUND_ERROR = "Plan item not found";
 
 export const DEFAULT_LOGIN_WINDOW_MS = 15 * 60 * 1000; // 15 minutes
 export const DEFAULT_LOGIN_MAX = 15;
@@ -310,39 +319,16 @@ export function validateCreatePlanBody(body: unknown): CreatePlanValidationResul
 	let startsOn: Date;
 	if (b.startsOn === undefined || b.startsOn === null) {
 		startsOn = new Date();
-	} else if (
-		(typeof b.startsOn === "string" && b.startsOn.trim() !== "") ||
-		(typeof b.startsOn === "number" && Number.isFinite(b.startsOn))
-	) {
-		const rawDate = typeof b.startsOn === "string" ? b.startsOn.trim() : b.startsOn;
-		const parsed = new Date(rawDate);
-		if (Number.isNaN(parsed.getTime())) {
-			return { ok: false, error: "startsOn must be a valid date" };
-		}
-		if (typeof rawDate === "string") {
-			const match = ISO_DATE_ONLY_REGEX.exec(rawDate);
-			if (match) {
-				const year = Number(match[1]);
-				const month = Number(match[2]);
-				const day = Number(match[3]);
-				if (
-					parsed.getUTCFullYear() !== year ||
-					parsed.getUTCMonth() + 1 !== month ||
-					parsed.getUTCDate() !== day
-				) {
-					return { ok: false, error: "startsOn must be a valid date" };
-				}
-			}
-		}
-		startsOn = parsed;
 	} else {
-		return { ok: false, error: "startsOn must be a valid date" };
+		const parsedStartsOn = parsePlanStartsOn(b.startsOn);
+		if (!parsedStartsOn.ok) return parsedStartsOn;
+		startsOn = parsedStartsOn.startsOn;
 	}
 
 	let notes: string | null = null;
 	if (b.notes !== undefined && b.notes !== null) {
 		if (typeof b.notes !== "string") {
-			return { ok: false, error: "notes must be a string" };
+			return { ok: false, error: PLAN_NOTES_ERROR };
 		}
 		notes = b.notes;
 	}
@@ -362,6 +348,89 @@ export function validateCreatePlanBody(body: unknown): CreatePlanValidationResul
 	}
 
 	return { ok: true, recipeIds, startsOn, notes, portions };
+}
+
+export type PlanStartsOnValidation =
+	| { ok: true; startsOn: Date }
+	| { ok: false; error: string };
+
+/** Same date rules as plan creation. Null and blank values are rejected. */
+export function parsePlanStartsOn(raw: unknown): PlanStartsOnValidation {
+	if (
+		(typeof raw === "string" && raw.trim() !== "") ||
+		(typeof raw === "number" && Number.isFinite(raw))
+	) {
+		const rawDate = typeof raw === "string" ? raw.trim() : raw;
+		const parsed = new Date(rawDate);
+		if (Number.isNaN(parsed.getTime())) {
+			return { ok: false, error: PLAN_STARTS_ON_ERROR };
+		}
+		if (typeof rawDate === "string") {
+			const match = ISO_DATE_ONLY_REGEX.exec(rawDate);
+			if (match) {
+				const year = Number(match[1]);
+				const month = Number(match[2]);
+				const day = Number(match[3]);
+				if (
+					parsed.getUTCFullYear() !== year ||
+					parsed.getUTCMonth() + 1 !== month ||
+					parsed.getUTCDate() !== day
+				) {
+					return { ok: false, error: PLAN_STARTS_ON_ERROR };
+				}
+			}
+		}
+		return { ok: true, startsOn: parsed };
+	}
+	return { ok: false, error: PLAN_STARTS_ON_ERROR };
+}
+
+export type UpdatePlanValidation =
+	| { ok: true; startsOn?: Date; notes?: string | null }
+	| { ok: false; error: string };
+
+export function validateUpdatePlanBody(body: unknown): UpdatePlanValidation {
+	if (!body || typeof body !== "object" || Array.isArray(body)) {
+		return { ok: false, error: "Invalid request body" };
+	}
+	const b = body as Record<string, unknown>;
+	const hasStartsOn = Object.prototype.hasOwnProperty.call(b, "startsOn");
+	const hasNotes = Object.prototype.hasOwnProperty.call(b, "notes");
+	if (!hasStartsOn && !hasNotes) {
+		return { ok: false, error: PLAN_UPDATE_EMPTY_ERROR };
+	}
+
+	const result: { ok: true; startsOn?: Date; notes?: string | null } = { ok: true };
+	if (hasStartsOn) {
+		const parsed = parsePlanStartsOn(b.startsOn);
+		if (!parsed.ok) return parsed;
+		result.startsOn = parsed.startsOn;
+	}
+	if (hasNotes) {
+		if (b.notes === null) {
+			result.notes = null;
+		} else if (typeof b.notes !== "string") {
+			return { ok: false, error: PLAN_NOTES_ERROR };
+		} else {
+			result.notes = b.notes.trim() === "" ? null : b.notes;
+		}
+	}
+	return result;
+}
+
+export type PlanRecipeIdValidation =
+	| { ok: true; recipeId: number }
+	| { ok: false; error: string };
+
+export function validatePlanRecipeIdBody(body: unknown): PlanRecipeIdValidation {
+	if (!body || typeof body !== "object" || Array.isArray(body)) {
+		return { ok: false, error: "Invalid request body" };
+	}
+	const recipeId = parsePositiveInt((body as Record<string, unknown>).recipeId);
+	if (recipeId === null) {
+		return { ok: false, error: PLAN_ITEM_RECIPE_ID_ERROR };
+	}
+	return { ok: true, recipeId };
 }
 
 export type ShoppingListIngredientInput = {
@@ -1555,6 +1624,330 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			return sendServerError(res, err, "PATCH /api/plans/:id/items/:recipeId", true);
 		}
 	});
+
+	const loadOwnedPlan = async (
+		id: number,
+		userId: number,
+	): Promise<
+		| { ok: true; plan: { id: number; ownerId: number | null } }
+		| { ok: false; status: 403 | 404; error: string }
+	> => {
+		const plan = await prisma.plan.findUnique({
+			where: { id },
+			select: { id: true, ownerId: true },
+		});
+		if (!plan) return { ok: false, status: 404, error: "Plan not found" };
+		if (plan.ownerId !== userId) return { ok: false, status: 403, error: "Forbidden" };
+		return { ok: true, plan };
+	};
+
+	const loadVisiblePlanItem = async (
+		planId: number,
+		recipeId: number,
+		viewer: RecipeViewer | null,
+	) => {
+		const existing = await prisma.planItem.findUnique({
+			where: { planId_recipeId: { planId, recipeId } },
+			select: {
+				planId: true,
+				recipeId: true,
+				dayIndex: true,
+				portions: true,
+				recipe: { select: { ownerId: true } },
+			},
+		});
+		if (!existing || !canViewRecipe(viewer, existing.recipe, builtinRecipeAllowlist)) {
+			return null;
+		}
+		return existing;
+	};
+
+	const findVisibleRecipeId = async (recipeId: number, viewer: RecipeViewer | null) => {
+		const recipe = await prisma.recipe.findUnique({
+			where: { id: recipeId },
+			select: { id: true, ownerId: true },
+		});
+		if (!recipe || !canViewRecipe(viewer, recipe, builtinRecipeAllowlist)) {
+			return null;
+		}
+		return recipe.id;
+	};
+
+	const respondWithPlan = async (
+		req: Request,
+		res: Response,
+		planId: number,
+		context: string,
+	) => {
+		const plan = await prisma.plan.findUnique({
+			where: { id: planId },
+			include: planWithItemsInclude,
+		});
+		if (!plan) {
+			return res.status(404).json({ error: "Plan not found" });
+		}
+		return res.json(
+			serializePlan(
+				plan,
+				recipeViewer(req),
+				builtinRecipeAllowlist,
+				parsePlanWidePortions(req.query.portions),
+			),
+		);
+	};
+
+	app.patch("/api/plans/:id", authenticate, async (req: Request, res: Response) => {
+		try {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
+				return res.status(400).json({ error: "Invalid plan ID" });
+			}
+			const validated = validateUpdatePlanBody(req.body);
+			if (!validated.ok) {
+				return res.status(400).json({ error: validated.error });
+			}
+
+			const owned = await loadOwnedPlan(id, req.auth!.user.id);
+			if (!owned.ok) {
+				return res.status(owned.status).json({ error: owned.error });
+			}
+
+			await prisma.plan.update({
+				where: { id },
+				data: {
+					...(validated.startsOn !== undefined ? { startsOn: validated.startsOn } : {}),
+					...(validated.notes !== undefined ? { notes: validated.notes } : {}),
+				},
+			});
+
+			return await respondWithPlan(req, res, id, "PATCH /api/plans/:id");
+		} catch (err: unknown) {
+			return sendServerError(res, err, "PATCH /api/plans/:id", true);
+		}
+	});
+
+	app.post("/api/plans/:id/items", authenticate, async (req: Request, res: Response) => {
+		try {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
+				return res.status(400).json({ error: "Invalid plan ID" });
+			}
+			const validated = validatePlanRecipeIdBody(req.body);
+			if (!validated.ok) {
+				return res.status(400).json({ error: validated.error });
+			}
+
+			const owned = await loadOwnedPlan(id, req.auth!.user.id);
+			if (!owned.ok) {
+				return res.status(owned.status).json({ error: owned.error });
+			}
+
+			const viewer = recipeViewer(req);
+			const visibleId = await findVisibleRecipeId(validated.recipeId, viewer);
+			if (visibleId === null) {
+				return res.status(404).json({ error: RECIPE_NOT_FOUND_ERROR });
+			}
+
+			try {
+				const outcome = await prisma.$transaction(async (tx) => {
+					const existingItems = await tx.planItem.findMany({
+						where: { planId: id },
+						select: { recipeId: true, dayIndex: true },
+					});
+					if (existingItems.some((item) => item.recipeId === visibleId)) {
+						return { ok: false as const, status: 409 as const, error: PLAN_DUPLICATE_RECIPE_ERROR };
+					}
+					if (existingItems.length >= MAX_PLAN_RECIPES) {
+						return { ok: false as const, status: 400 as const, error: PLAN_RECIPE_LIMIT_ERROR };
+					}
+
+					const maxDay = existingItems.reduce(
+						(max, item) => (item.dayIndex != null && item.dayIndex > max ? item.dayIndex : max),
+						-1,
+					);
+
+					await tx.planItem.create({
+						data: {
+							planId: id,
+							recipeId: visibleId,
+							dayIndex: maxDay + 1,
+							portions: null,
+						},
+					});
+					return { ok: true as const };
+				});
+				if (!outcome.ok) {
+					return res.status(outcome.status).json({ error: outcome.error });
+				}
+			} catch (createErr: unknown) {
+				const code =
+					typeof createErr === "object" && createErr !== null && "code" in createErr
+						? (createErr as { code?: unknown }).code
+						: undefined;
+				if (code === "P2002") {
+					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
+				}
+				throw createErr;
+			}
+
+			return await respondWithPlan(req, res, id, "POST /api/plans/:id/items");
+		} catch (err: unknown) {
+			return sendServerError(res, err, "POST /api/plans/:id/items", true);
+		}
+	});
+
+	app.delete("/api/plans/:id/items/:recipeId", authenticate, async (req: Request, res: Response) => {
+		try {
+			const id = parseRouteId(req.params.id);
+			if (id === null) {
+				return res.status(400).json({ error: "Invalid plan ID" });
+			}
+			const recipeId = parseRouteId(req.params.recipeId);
+			if (recipeId === null) {
+				return res.status(400).json({ error: "Invalid recipe ID" });
+			}
+
+			const owned = await loadOwnedPlan(id, req.auth!.user.id);
+			if (!owned.ok) {
+				return res.status(owned.status).json({ error: owned.error });
+			}
+
+			const existing = await loadVisiblePlanItem(id, recipeId, recipeViewer(req));
+			if (!existing) {
+				return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
+			}
+
+			try {
+				const outcome = await prisma.$transaction(async (tx) => {
+					const current = await tx.planItem.findUnique({
+						where: { planId_recipeId: { planId: id, recipeId } },
+						select: { recipeId: true },
+					});
+					if (!current) {
+						return { ok: false as const, status: 404 as const, error: PLAN_ITEM_NOT_FOUND_ERROR };
+					}
+
+					const itemCount = await tx.planItem.count({ where: { planId: id } });
+					if (itemCount <= 1) {
+						return { ok: false as const, status: 400 as const, error: PLAN_LAST_RECIPE_ERROR };
+					}
+
+					await tx.planItem.delete({
+						where: { planId_recipeId: { planId: id, recipeId } },
+					});
+					return { ok: true as const };
+				});
+				if (!outcome.ok) {
+					return res.status(outcome.status).json({ error: outcome.error });
+				}
+			} catch (deleteErr: unknown) {
+				const code =
+					typeof deleteErr === "object" && deleteErr !== null && "code" in deleteErr
+						? (deleteErr as { code?: unknown }).code
+						: undefined;
+				if (code === "P2025") {
+					return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
+				}
+				throw deleteErr;
+			}
+
+			return await respondWithPlan(req, res, id, "DELETE /api/plans/:id/items/:recipeId");
+		} catch (err: unknown) {
+			return sendServerError(res, err, "DELETE /api/plans/:id/items/:recipeId", true);
+		}
+	});
+
+	app.post(
+		"/api/plans/:id/items/:recipeId/swap",
+		authenticate,
+		async (req: Request, res: Response) => {
+			try {
+				const id = parseRouteId(req.params.id);
+				if (id === null) {
+					return res.status(400).json({ error: "Invalid plan ID" });
+				}
+				const recipeId = parseRouteId(req.params.recipeId);
+				if (recipeId === null) {
+					return res.status(400).json({ error: "Invalid recipe ID" });
+				}
+				const validated = validatePlanRecipeIdBody(req.body);
+				if (!validated.ok) {
+					return res.status(400).json({ error: validated.error });
+				}
+
+				const owned = await loadOwnedPlan(id, req.auth!.user.id);
+				if (!owned.ok) {
+					return res.status(owned.status).json({ error: owned.error });
+				}
+
+				const viewer = recipeViewer(req);
+				const existing = await loadVisiblePlanItem(id, recipeId, viewer);
+				if (!existing) {
+					return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
+				}
+
+				if (validated.recipeId === recipeId) {
+					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
+				}
+
+				const replacementId = await findVisibleRecipeId(validated.recipeId, viewer);
+				if (replacementId === null) {
+					return res.status(404).json({ error: RECIPE_NOT_FOUND_ERROR });
+				}
+
+				const duplicate = await prisma.planItem.findUnique({
+					where: { planId_recipeId: { planId: id, recipeId: replacementId } },
+					select: { recipeId: true },
+				});
+				if (duplicate) {
+					return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
+				}
+
+				try {
+					await prisma.$transaction(async (tx) => {
+						const current = await tx.planItem.findUnique({
+							where: { planId_recipeId: { planId: id, recipeId } },
+							select: { dayIndex: true },
+						});
+						if (!current) {
+							throw Object.assign(new Error(PLAN_ITEM_NOT_FOUND_ERROR), { status: 404 });
+						}
+						await tx.planItem.delete({
+							where: { planId_recipeId: { planId: id, recipeId } },
+						});
+						await tx.planItem.create({
+							data: {
+								planId: id,
+								recipeId: replacementId,
+								dayIndex: current.dayIndex,
+								portions: null,
+							},
+						});
+					});
+				} catch (swapErr: unknown) {
+					const code =
+						typeof swapErr === "object" && swapErr !== null && "code" in swapErr
+							? (swapErr as { code?: unknown }).code
+							: undefined;
+					if (code === "P2002") {
+						return res.status(409).json({ error: PLAN_DUPLICATE_RECIPE_ERROR });
+					}
+					const status =
+						typeof swapErr === "object" && swapErr !== null && "status" in swapErr
+							? Number((swapErr as { status?: unknown }).status)
+							: undefined;
+					if (status === 404) {
+						return res.status(404).json({ error: PLAN_ITEM_NOT_FOUND_ERROR });
+					}
+					throw swapErr;
+				}
+
+				return await respondWithPlan(req, res, id, "POST /api/plans/:id/items/:recipeId/swap");
+			} catch (err: unknown) {
+				return sendServerError(res, err, "POST /api/plans/:id/items/:recipeId/swap", true);
+			}
+		},
+	);
 
 	app.delete("/api/plans/:id", authenticate, async (req: Request, res: Response) => {
 		try {

@@ -244,7 +244,9 @@ describe("Guided shop view", () => {
 			const second = render(<ShoppingList planId={2} />);
 			await openGuided(user);
 			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
-			expect(window.localStorage.getItem(guidedProgressStorageKey(2))).toBeNull();
+			const otherPlan = JSON.parse(window.localStorage.getItem(guidedProgressStorageKey(2)) ?? "{}") as GuidedProgress;
+			expect(otherPlan.done ?? []).toEqual([]);
+			expect(otherPlan.skipped ?? []).toEqual([]);
 
 			second.unmount();
 			render(<ShoppingList planId={1} />);
