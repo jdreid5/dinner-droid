@@ -20,6 +20,7 @@ type GuidedShoppingProps = {
 	retailerSlug: RetailerSlug;
 	choices: Record<number, ProductChoice>;
 	progress: GuidedProgress;
+	reviewKeys?: Set<string>;
 	notice: string | null;
 	onDone: (key: string) => void;
 	onSkip: (key: string) => void;
@@ -41,6 +42,7 @@ export default function GuidedShopping({
 	retailerSlug,
 	choices,
 	progress,
+	reviewKeys,
 	notice,
 	onDone,
 	onSkip,
@@ -76,6 +78,7 @@ export default function GuidedShopping({
 	const pinnedLabel =
 		link?.pinned && choice ? choice.label?.trim() || choice.product.name?.trim() || null : null;
 	const amount = current ? quantityLabel(current) : null;
+	const needsReview = Boolean(current && reviewKeys?.has(current.key));
 
 	return (
 		<div className="mx-auto w-full max-w-md">
@@ -164,6 +167,7 @@ export default function GuidedShopping({
 						<div className="flex flex-wrap gap-2">
 							{screen.state === "skipped" && <Badge>Skipped</Badge>}
 							{screen.state === "done" && <Badge variant="secondary">Done</Badge>}
+							{needsReview && <Badge variant="accent">Needs another look</Badge>}
 							{current.isPantry && <Badge>Pantry</Badge>}
 							{link.pinned && <Badge variant="accent">Pinned</Badge>}
 						</div>
@@ -179,6 +183,11 @@ export default function GuidedShopping({
 						</h2>
 						{amount && (
 							<p className="text-2xl tabular-nums text-ink">{amount}</p>
+						)}
+						{needsReview && (
+							<p className="text-base text-ink">
+								The amount went up. Check this item again before you buy it.
+							</p>
 						)}
 						{pinnedLabel && (
 							<p className="break-words text-base text-ink">

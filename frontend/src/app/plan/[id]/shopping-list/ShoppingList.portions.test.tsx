@@ -227,8 +227,8 @@ describe("Shopping list portions", () => {
 			expect(screen.getByRole("heading", { name: "Meat and fish" })).toBeInTheDocument();
 			expect(screen.getByRole("heading", { name: "Pantry Ingredients" })).toBeInTheDocument();
 			expect(api.getShoppingList).toHaveBeenLastCalledWith(4, 2);
-			expect(screen.getByText(/40 onions/i).closest("label")!.querySelector("input")).toBeChecked();
-			expect(window.localStorage.getItem("dd_guided_progress_4")).toContain("onions|");
+			expect(screen.getByText(/40 onions/i).closest("label")!.querySelector("input")).not.toBeChecked();
+			expect(screen.getByText("Needs another look")).toBeInTheDocument();
 			expect(screen.getByLabelText("Portions for Stew")).toHaveValue("6");
 			expect(screen.getByText("Override")).toBeInTheDocument();
 
@@ -242,7 +242,8 @@ describe("Shopping list portions", () => {
 			await user.click(screen.getByRole("button", { name: "Back to previous item" }));
 			expect(screen.getByRole("heading", { name: /onions/i })).toBeInTheDocument();
 			expect(screen.getByText("40")).toBeInTheDocument();
-			expect(window.localStorage.getItem("dd_guided_progress_4")).toContain("onions|");
+			expect(screen.getByText("Needs another look")).toBeInTheDocument();
+			expect(screen.getByText("The amount went up. Check this item again before you buy it.")).toBeInTheDocument();
 
 			await user.click(screen.getByRole("button", { name: /Export CSV/i }));
 			expect(captured).toBeInstanceOf(Blob);

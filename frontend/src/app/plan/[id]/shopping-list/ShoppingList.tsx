@@ -51,8 +51,10 @@ import {
 	goToPreviousItem,
 	markItemDone,
 	markItemSkipped,
+	markQuantityChecked,
 	parseGuidedProgress,
 	readGuidedProgressRaw,
+	reconcileShoppingProgress,
 	reviewSkippedItems,
 	subscribeGuidedProgress,
 	toKeyedShoppingItems,
@@ -225,6 +227,7 @@ export default function ShoppingList({
 	);
 	const progress = useMemo(() => parseGuidedProgress(progressRaw), [progressRaw]);
 	const checked = useMemo(() => new Set(progress.done), [progress.done]);
+	const reviewKeys = useMemo(() => new Set(progress.review), [progress.review]);
 
 	// Product pin state (keyed by retailer slug -> ingredientId -> ProductChoice)
 	const [choicesByRetailer, setChoicesByRetailer] = useState<
@@ -276,6 +279,12 @@ export default function ShoppingList({
 			.then((data) => {
 				if (cancelled) return;
 				setItems(data.items);
+				updateGuidedProgress(planId, (prev) =>
+					reconcileShoppingProgress(
+						prev,
+						data.items.map((item) => ({ key: shoppingItemKey(item), qty: item.qty })),
+					),
+				);
 				setError(null);
 			})
 			.catch((err: unknown) => {
@@ -340,10 +349,14 @@ export default function ShoppingList({
 	const canExportCsv = !loading && !error && items.length > 0;
 	const canShare = shouldUseShare();
 
+	const qtyForKey = (key: string) => items.find((item) => itemKey(item) === key)?.qty ?? null;
+
 	const toggleItem = (key: string) => {
-		updateGuidedProgress(planId, (prev) =>
-			applyChecklistToggle(keyedVisible, prev, key, !prev.done.includes(key)),
-		);
+		updateGuidedProgress(planId, (prev) => {
+			const nextChecked = !prev.done.includes(key);
+			const toggled = applyChecklistToggle(keyedVisible, prev, key, nextChecked);
+			return nextChecked ? markQuantityChecked(toggled, key, qtyForKey(key)) : toggled;
+		});
 	};
 
 	const guidedListText = () => {
@@ -553,6 +566,7 @@ export default function ShoppingList({
 					{sectionItems.map((item) => {
 						const key = itemKey(item);
 						const isChecked = checked.has(key);
+						const needsReview = reviewKeys.has(key);
 						const ingredientId = item.ingredientId;
 						const canPin = isShopMode && isSignedIn && ingredientId !== undefined;
 						const rawChoice =
@@ -597,6 +611,9 @@ export default function ShoppingList({
 											{formatQty(item)}
 										</span>
 									</label>
+									{needsReview && (
+										<Badge variant="accent">Needs another look</Badge>
+									)}
 									{isShopMode && (
 										<div className="flex flex-wrap items-center gap-2">
 											{pinnedChoice ? (
@@ -997,8 +1014,13 @@ export default function ShoppingList({
 						retailerSlug={selectedRetailer}
 						choices={activeChoices}
 						progress={progress}
+						reviewKeys={reviewKeys}
 						notice={listNotice}
-						onDone={(key) => updateProgress((prev) => markItemDone(keyedVisible, prev, key))}
+						onDone={(key) =>
+							updateProgress((prev) =>
+								markQuantityChecked(markItemDone(keyedVisible, prev, key), key, qtyForKey(key)),
+							)
+						}
 						onSkip={(key) => updateProgress((prev) => markItemSkipped(keyedVisible, prev, key))}
 						onBack={() => updateProgress((prev) => goToPreviousItem(keyedVisible, prev))}
 						onReset={() => updateProgress(() => emptyGuidedProgress())}

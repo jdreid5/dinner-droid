@@ -1,19 +1,8 @@
-import Link from "next/link";
 import { cookies } from "next/headers";
 import { ApiError, getPlan } from "@/lib/api";
 import { notFound, redirect } from "next/navigation";
-import { PageContainer, SectionHeading } from "@/app/components/ui";
-import PlanItems from "../PlanItems";
-import PlanDeleteButton from "./PlanDeleteButton";
-
-function formatDate(iso: string) {
-	return new Date(iso).toLocaleDateString("en-GB", {
-		weekday: "long",
-		day: "numeric",
-		month: "long",
-		year: "numeric",
-	});
-}
+import { PageContainer } from "@/app/components/ui";
+import PlanDetail from "./PlanDetail";
 
 export default async function PlanDetailPage({
 	params,
@@ -61,23 +50,7 @@ export default async function PlanDetailPage({
 
 	return (
 		<PageContainer className="max-w-3xl">
-			<div className="mb-8 flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between">
-				<div>
-					<SectionHeading>Meal plan</SectionHeading>
-					<h1 className="mt-1 text-3xl text-ink">{formatDate(plan.startsOn)}</h1>
-					{plan.notes && <p className="mt-2 text-muted">{plan.notes}</p>}
-				</div>
-				<PlanDeleteButton planId={plan.id} />
-			</div>
-
-			<PlanItems planId={plan.id} items={plan.items} />
-
-			<Link
-				href={`/plan/${plan.id}/shopping-list`}
-				className="inline-flex items-center justify-center gap-2 rounded-md bg-accent px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-accent-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background"
-			>
-				Generate Shopping List
-			</Link>
+			<PlanDetail initialPlan={plan} />
 		</PageContainer>
 	);
 }
