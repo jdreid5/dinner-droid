@@ -6,6 +6,9 @@ const nextConfig: NextConfig = {
   reactCompiler: true,
   experimental: {
     agentUpgrade: "security",
+    // Photo uploads are capped at 10 MB; multipart overhead needs a little headroom
+    // because proxy.ts matches /api/* and buffers the request body.
+    proxyClientMaxBodySize: "12mb",
   },
   async rewrites() {
     return [

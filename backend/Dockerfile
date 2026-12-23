@@ -16,7 +16,8 @@ RUN apt-get update -y \
     && rm -rf /var/lib/apt/lists/*
 
 COPY package.json package-lock.json ./
-RUN npm ci
+RUN npm ci \
+    && node -e "require('sharp'); require('@aws-sdk/client-s3'); require('multer'); console.log('photo upload modules load')"
 
 COPY prisma ./prisma
 # tsconfig.json must be present before `prisma generate`: without it the

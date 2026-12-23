@@ -62,6 +62,7 @@ describe("validateUserRecipeBody", () => {
 				servings: 2,
 				cookMinutes: 25,
 				imageUrl: "https://cdn.example.com/pasta.jpg",
+				imageKey: null,
 				sourceUrl: null,
 				steps: [
 					{ n: 1, body: "Boil the pasta." },
@@ -1010,6 +1011,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 					recipeId: created.id,
 					imageUrl: "https://cdn.example.com/old-recipe.jpg",
 					source: "recipe",
+					imageKey: null,
 				},
 				{
 					userId: ownerId,
@@ -1288,6 +1290,7 @@ describe("recipe create, edit, and delete (SQLite)", () => {
 					recipeId: recipe.id,
 					imageUrl: "https://cdn.example.com/delete-recipe.jpg",
 					source: "recipe",
+					imageKey: null,
 				},
 				{
 					userId: ownerId,

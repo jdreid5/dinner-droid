@@ -4,6 +4,7 @@ import { type UserPhotoFileRef } from "./deleteUserPhotos";
 type RecipePhotoSource = {
 	id: number;
 	imageUrl: string | null;
+	imageKey?: string | null;
 	steps: ReadonlyArray<{ imageUrl: string | null }>;
 };
 
@@ -18,12 +19,13 @@ export function collectRecipePhotoFiles(
 ): UserPhotoFileRef[] {
 	const photoFiles: UserPhotoFileRef[] = [];
 	for (const recipe of recipes) {
-		if (recipe.imageUrl) {
+		if (recipe.imageUrl || recipe.imageKey) {
 			photoFiles.push({
 				userId,
 				recipeId: recipe.id,
-				imageUrl: recipe.imageUrl,
+				imageUrl: recipe.imageUrl ?? "",
 				source: "recipe",
+				imageKey: recipe.imageKey ?? null,
 			});
 		}
 		for (const step of recipe.steps) {

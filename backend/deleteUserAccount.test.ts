@@ -48,7 +48,7 @@ describe("account deletion confirmation", () => {
 		}
 	});
 
-	it("exposes a no-op photo-file hook until object storage exists", async () => {
+	it("skips photo-file deletion when object storage is not configured", async () => {
 		const files: UserPhotoFileRef[] = [
 			{
 				userId: 1,

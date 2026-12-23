@@ -162,6 +162,12 @@ describe("recipe page portions", () => {
 		expect(screen.queryByRole("link", { name: /Original recipe/ })).not.toBeInTheDocument();
 	});
 
+	it("shows a photo fallback when the recipe has no image", async () => {
+		await renderPage(recipe({ id: 21, title: "Plain stew", servings: 2, imageUrl: null }));
+		expect(screen.getByRole("img", { name: "No photo" })).toBeInTheDocument();
+		expect(screen.queryByRole("img", { name: /aerial photo/ })).not.toBeInTheDocument();
+	});
+
 	it("shows Not set when the recipe has no nutrition", async () => {
 		await renderPage(
 			recipe({

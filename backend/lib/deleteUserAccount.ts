@@ -75,6 +75,7 @@ async function deleteOwnedAccountRows(
 		select: {
 			id: true,
 			imageUrl: true,
+			imageKey: true,
 			steps: {
 				orderBy: { n: "asc" },
 				select: { imageUrl: true },

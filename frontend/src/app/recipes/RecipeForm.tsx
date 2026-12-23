@@ -7,24 +7,30 @@ import { Button, Input, SectionHeading, Textarea } from "@/app/components/ui";
 import {
 	ApiError,
 	createRecipe,
+	deleteRecipePhoto,
 	getUserFacingErrorMessage,
 	parseIngredientLines,
 	searchIngredients,
 	updateRecipe,
+	uploadRecipePhoto,
 	type IngredientSearchHit,
 } from "@/lib/api";
 import {
 	NUTRITION_INPUTS,
+	RECIPE_PHOTO_ACCEPT,
 	emptyLine,
 	imagePreviewSrc,
+	isUploadedRecipePhotoPath,
 	lineNeedsChoice,
 	linesFromIngredients,
+	recipePhotoFileError,
 	validateRecipeForm,
 	type FormLine,
 	type IngredientMatchState,
 	type NutritionInputKey,
 	type RecipeFormValues,
 } from "@/lib/recipeForm";
+import RecipePhoto from "@/app/components/RecipePhoto";
 import { importSourceDomain, safeSourceHref } from "@/lib/recipeImport";
 
 type RecipeFormProps = {
@@ -87,7 +93,17 @@ export default function RecipeForm({
 	const [cookMinutes, setCookMinutes] = useState(
 		initial?.cookMinutes == null ? "" : String(initial.cookMinutes),
 	);
-	const [imageUrl, setImageUrl] = useState(initial?.imageUrl ?? "");
+	const [imageUrl, setImageUrl] = useState(
+		initial?.imageKey ? "" : (initial?.imageUrl ?? ""),
+	);
+	const [imageKey, setImageKey] = useState(initial?.imageKey ?? "");
+	const [unsavedUploadKey, setUnsavedUploadKey] = useState("");
+	const [uploadedPreview, setUploadedPreview] = useState(
+		initial?.imageKey ? (initial.imageUrl ?? "") : "",
+	);
+	const [localPreview, setLocalPreview] = useState<string | null>(null);
+	const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+	const [uploadError, setUploadError] = useState<string | null>(null);
 	const [sourceUrl, setSourceUrl] = useState(initial?.sourceUrl ?? "");
 	const [tags, setTags] = useState((initial?.tags ?? []).join(", "));
 	const [steps, setSteps] = useState<string[]>(() => {
@@ -250,7 +266,8 @@ export default function RecipeForm({
 			title,
 			servings,
 			cookMinutes,
-			imageUrl,
+			imageUrl: imageKey ? uploadedPreview : imageUrl,
+			imageKey,
 			sourceUrl,
 			tags,
 			steps,
@@ -287,9 +304,71 @@ export default function RecipeForm({
 	}
 
 	const heading = mode === "edit" ? "Edit recipe" : "New recipe";
-	const previewSrc = imagePreviewSrc(imageUrl);
+	const previewSrc = localPreview ?? (imageKey ? imagePreviewSrc(uploadedPreview) : imagePreviewSrc(imageUrl));
 	const sourceHref = safeSourceHref(sourceUrl);
 	const sourceHost = sourceHref ? importSourceDomain(sourceHref) : null;
+	const uploading = uploadProgress !== null;
+
+	useEffect(() => {
+		return () => {
+			if (localPreview) URL.revokeObjectURL(localPreview);
+		};
+	}, [localPreview]);
+
+	async function onPhotoSelected(file: File | undefined) {
+		if (!file) return;
+		setUploadError(null);
+		const clientError = recipePhotoFileError(file);
+		if (clientError) {
+			setUploadError(clientError);
+			return;
+		}
+		const objectUrl = URL.createObjectURL(file);
+		setLocalPreview((current) => {
+			if (current) URL.revokeObjectURL(current);
+			return objectUrl;
+		});
+		setUploadProgress(0);
+		try {
+			const uploaded = await uploadRecipePhoto(file, setUploadProgress);
+			const previousUnsaved = unsavedUploadKey;
+			setImageKey(uploaded.imageKey);
+			setUnsavedUploadKey(uploaded.imageKey);
+			setUploadedPreview(uploaded.imageUrl);
+			setImageUrl("");
+			setUploadProgress(null);
+			if (previousUnsaved && previousUnsaved !== uploaded.imageKey) {
+				void deleteRecipePhoto(previousUnsaved).catch(() => undefined);
+			}
+		} catch (error) {
+			setUploadError(getUserFacingErrorMessage(error, "Could not upload that photo"));
+			setUploadProgress(null);
+			setLocalPreview((current) => {
+				if (current) URL.revokeObjectURL(current);
+				return null;
+			});
+		}
+	}
+
+	function discardUnsavedUpload() {
+		if (!unsavedUploadKey) return;
+		const key = unsavedUploadKey;
+		setUnsavedUploadKey("");
+		void deleteRecipePhoto(key).catch(() => undefined);
+	}
+
+	function clearPhoto() {
+		discardUnsavedUpload();
+		setImageKey("");
+		setUploadedPreview("");
+		setImageUrl("");
+		setUploadError(null);
+		setUploadProgress(null);
+		setLocalPreview((current) => {
+			if (current) URL.revokeObjectURL(current);
+			return null;
+		});
+	}
 
 	return (
 		<form noValidate onSubmit={onSubmit} aria-labelledby="recipe-form-heading" className="flex flex-col gap-8">
@@ -355,27 +434,89 @@ export default function RecipeForm({
 					</div>
 				</div>
 				<div>
-					<label htmlFor="recipe-image" className="mb-1 block text-sm font-medium text-ink">
-						Image URL <span className="font-normal text-muted">(optional)</span>
+					<label htmlFor="recipe-photo" className="mb-1 block text-sm font-medium text-ink">
+						Photo <span className="font-normal text-muted">(optional)</span>
 					</label>
-					<Input
-						id="recipe-image"
-						type="url"
-						inputMode="url"
-						value={imageUrl}
-						onChange={(event) => setImageUrl(event.target.value)}
-						placeholder="https://"
-						aria-invalid={errors.imageUrl ? true : undefined}
-						aria-describedby={errors.imageUrl ? "recipe-image-error" : undefined}
+					<p className="mb-2 text-sm text-muted">
+						Upload a JPEG, PNG, or WebP from your device, including the iPhone camera roll. You can also paste an image link below.
+					</p>
+					<input
+						id="recipe-photo"
+						type="file"
+						accept={RECIPE_PHOTO_ACCEPT}
+						className="block w-full text-sm text-ink file:mr-3 file:rounded-md file:border-0 file:bg-accent file:px-3 file:py-2 file:text-sm file:font-medium file:text-white"
+						disabled={uploading || submitting}
+						onChange={(event) => {
+							const file = event.target.files?.[0];
+							event.target.value = "";
+							void onPhotoSelected(file);
+						}}
 					/>
-					<FieldError id="recipe-image-error" message={errors.imageUrl} />
-					{previewSrc ? (
-						<img
+					{uploading ? (
+						<p className="mt-2 text-sm text-muted" aria-live="polite">
+							Uploading photo… {uploadProgress}%
+						</p>
+					) : null}
+					{uploadError ? (
+						<p role="alert" className="mt-2 text-sm text-red-600 dark:text-red-400">
+							{uploadError}
+						</p>
+					) : null}
+					<div className="mt-3 max-w-sm">
+						<RecipePhoto
 							src={previewSrc}
 							alt="Recipe image preview"
-							className="mt-3 aspect-[4/3] w-full max-w-sm rounded-xl border border-border object-cover"
+							className="aspect-[4/3] w-full rounded-xl border border-border object-cover"
+							fallbackClassName="flex aspect-[4/3] w-full items-center justify-center rounded-xl border border-dashed border-border bg-surface text-sm text-muted"
 						/>
+					</div>
+					{previewSrc || imageKey || imageUrl ? (
+						<div className="mt-2 flex flex-wrap gap-2">
+							<label htmlFor="recipe-photo-replace" className="sr-only">
+								Replace photo
+							</label>
+							<Button
+								type="button"
+								variant="outline"
+								disabled={uploading || submitting}
+								onClick={() => document.getElementById("recipe-photo")?.click()}
+							>
+								Replace photo
+							</Button>
+							<Button type="button" variant="ghost" disabled={uploading || submitting} onClick={clearPhoto}>
+								Remove photo
+							</Button>
+						</div>
 					) : null}
+					<div className="mt-4">
+						<label htmlFor="recipe-image" className="mb-1 block text-sm font-medium text-ink">
+							Image URL <span className="font-normal text-muted">(optional)</span>
+						</label>
+						<Input
+							id="recipe-image"
+							type="url"
+							inputMode="url"
+							value={imageKey ? "" : imageUrl}
+							onChange={(event) => {
+								discardUnsavedUpload();
+								setImageKey("");
+								setUploadedPreview("");
+								setLocalPreview((current) => {
+									if (current) URL.revokeObjectURL(current);
+									return null;
+								});
+								setImageUrl(event.target.value);
+							}}
+							placeholder="https://"
+							disabled={uploading}
+							aria-invalid={errors.imageUrl ? true : undefined}
+							aria-describedby={errors.imageUrl ? "recipe-image-error" : undefined}
+						/>
+						<FieldError id="recipe-image-error" message={errors.imageUrl} />
+						{imageKey && isUploadedRecipePhotoPath(uploadedPreview) ? (
+							<p className="mt-2 text-sm text-muted">Using an uploaded photo. Paste a link to switch back to an external image.</p>
+						) : null}
+					</div>
 				</div>
 				<div>
 					<label htmlFor="recipe-source" className="mb-1 block text-sm font-medium text-ink">
@@ -628,7 +769,7 @@ export default function RecipeForm({
 			</fieldset>
 
 			<div className="flex flex-wrap gap-3">
-				<Button type="submit" size="lg" disabled={submitting || parsing}>
+				<Button type="submit" size="lg" disabled={submitting || parsing || uploading}>
 					{submitting ? "Saving…" : mode === "edit" ? "Save changes" : "Save recipe"}
 				</Button>
 			</div>
