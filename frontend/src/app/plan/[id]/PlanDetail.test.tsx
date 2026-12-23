@@ -609,4 +609,49 @@ describe("PlanDetail editing", () => {
 		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Stew" })).toHaveFocus());
 	});
+
+	it("waits to move focus until the recipe buttons are enabled again", async () => {
+		const user = userEvent.setup();
+		let finishRemove: ((value: Plan) => void) | undefined;
+		vi.mocked(api.removePlanItem).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					finishRemove = resolve;
+				}),
+		);
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		expect(screen.getByRole("button", { name: "Swap Stew" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Add recipe" })).toBeDisabled();
+
+		finishRemove?.(plan({ items: [stew] }));
+		await waitFor(() => {
+			const swapStew = screen.getByRole("button", { name: "Swap Stew" });
+			expect(swapStew).not.toBeDisabled();
+			expect(swapStew).toHaveFocus();
+		});
+		expect(screen.getByRole("button", { name: "Add recipe" })).not.toHaveFocus();
+	});
+
+	it("shows the missing-recipe message in a live alert", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.removePlanItem).mockRejectedValue(
+			new ApiError(
+				"This feature isn't available right now. Please try again later.",
+				404,
+				"Not Found",
+				JSON.stringify({ error: "Plan item not found" }),
+			),
+		);
+		vi.mocked(api.getPlan).mockResolvedValue(plan({ items: [stew] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("That recipe is no longer on this plan.");
+		expect(alert.className).toContain("fixed");
+	});
 });

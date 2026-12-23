@@ -57,6 +57,10 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 	const removeDialogRef = useRef<HTMLDivElement>(null);
 	const removeOpenerRef = useRef<HTMLElement | null>(null);
 	const pickerOpenerRef = useRef<HTMLElement | null>(null);
+	const [pendingFocus, setPendingFocus] = useState<{
+		recipeId: number | undefined;
+		scrollY: number;
+	} | null>(null);
 
 	const pendingRemove = plan.items.find((item) => item.recipeId === pendingRemoveId) ?? null;
 	const atRecipeLimit = plan.items.length >= MAX_PLAN_RECIPES;
@@ -77,22 +81,7 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 	};
 
 	const focusRecipeControl = (recipeId: number | undefined, scrollY: number) => {
-		window.setTimeout(() => {
-			const row =
-				recipeId != null
-					? document.querySelector(`[data-plan-recipe-id="${recipeId}"]`)
-					: null;
-			const control =
-				row?.querySelector<HTMLButtonElement>('button[aria-label^="Swap "]:not([disabled])') ??
-				row?.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]:not([disabled])');
-			if (control) {
-				control.focus({ preventScroll: true });
-			} else {
-				addButtonRef.current?.focus({ preventScroll: true });
-			}
-			window.scrollTo(0, scrollY);
-			window.setTimeout(() => window.scrollTo(0, scrollY), 50);
-		}, 0);
+		setPendingFocus({ recipeId, scrollY });
 	};
 
 	const refreshAfterMissingItem = async (removedIndex: number, scrollY: number) => {
@@ -207,6 +196,28 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 			setPickerBusy(false);
 		}
 	};
+
+	useEffect(() => {
+		if (!pendingFocus) return;
+		if (planBusy || picker != null || pendingRemoveId != null) return;
+
+		const row =
+			pendingFocus.recipeId != null
+				? document.querySelector(`[data-plan-recipe-id="${pendingFocus.recipeId}"]`)
+				: null;
+		const control =
+			row?.querySelector<HTMLButtonElement>('button[aria-label^="Swap "]:not([disabled])') ??
+			row?.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]:not([disabled])');
+		if (control) {
+			control.focus({ preventScroll: true });
+		} else if (addButtonRef.current && !addButtonRef.current.disabled) {
+			addButtonRef.current.focus({ preventScroll: true });
+		} else {
+			return;
+		}
+		window.scrollTo(0, pendingFocus.scrollY);
+		setPendingFocus(null);
+	}, [pendingFocus, plan, planBusy, picker, pendingRemoveId]);
 
 	useEffect(() => {
 		if (!pendingRemove) return;
@@ -329,7 +340,10 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 			</div>
 
 			{actionError && !picker && (
-				<p role="alert" className="mb-4 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-900/30 dark:text-red-400">
+				<p
+					role="alert"
+					className="fixed bottom-4 left-1/2 z-50 w-[min(calc(100%-1.5rem),36rem)] -translate-x-1/2 rounded-md border border-red-300 bg-red-50 px-3 py-2 text-sm text-red-600 shadow-lg dark:border-red-900/50 dark:bg-red-900/30 dark:text-red-400"
+				>
 					{actionError}
 				</p>
 			)}
