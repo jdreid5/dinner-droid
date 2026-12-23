@@ -550,7 +550,7 @@ describe("PlanDetail editing", () => {
 		expect(window.localStorage.getItem("dd_guided_progress_7")).toContain("unknownQty");
 	}, 8000);
 
-	it("moves focus to a remaining recipe after a successful remove", async () => {
+	it("moves focus to the previous recipe after removing the last recipe in the list", async () => {
 		const user = userEvent.setup();
 		vi.mocked(api.removePlanItem).mockResolvedValue(plan({ items: [stew] }));
 		render(<PlanDetail initialPlan={plan()} />);
@@ -558,6 +558,27 @@ describe("PlanDetail editing", () => {
 		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
 		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
 		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Stew" })).toHaveFocus());
+	});
+
+	it("moves focus to the next recipe after removing the first recipe", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.removePlanItem).mockResolvedValue(plan({ items: [soup] }));
+		render(<PlanDetail initialPlan={plan()} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Stew" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Soup" })).toHaveFocus());
+	});
+
+	it("moves focus to the next recipe after removing a recipe in the middle", async () => {
+		const user = userEvent.setup();
+		const salad: PlanItemSummary = { ...soup, recipeId: 13, title: "Salad" };
+		vi.mocked(api.removePlanItem).mockResolvedValue(plan({ items: [stew, salad] }));
+		render(<PlanDetail initialPlan={plan({ items: [stew, soup, salad] })} />);
+
+		await user.click(screen.getByRole("button", { name: "Remove Soup" }));
+		await user.click(screen.getByRole("button", { name: "Remove recipe" }));
+		await waitFor(() => expect(screen.getByRole("button", { name: "Swap Salad" })).toHaveFocus());
 	});
 
 	it("moves focus to the swapped recipe after a successful swap", async () => {

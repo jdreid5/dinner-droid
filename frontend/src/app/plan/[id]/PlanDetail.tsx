@@ -71,39 +71,41 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 		router.refresh();
 	};
 
-	const focusPlanControl = (recipeTitle?: string) => {
+	const neighbourRecipeId = (items: Plan["items"], removedIndex: number) => {
+		if (removedIndex < 0) return items[0]?.recipeId;
+		return items[removedIndex]?.recipeId ?? items[removedIndex - 1]?.recipeId;
+	};
+
+	const focusRecipeControl = (recipeId: number | undefined, scrollY: number) => {
 		window.setTimeout(() => {
-			if (recipeTitle) {
-				const swap = document.querySelector<HTMLButtonElement>(
-					`button[aria-label="Swap ${recipeTitle}"]`,
-				);
-				if (swap && !swap.disabled) {
-					swap.focus();
-					return;
-				}
+			const row =
+				recipeId != null
+					? document.querySelector(`[data-plan-recipe-id="${recipeId}"]`)
+					: null;
+			const control =
+				row?.querySelector<HTMLButtonElement>('button[aria-label^="Swap "]:not([disabled])') ??
+				row?.querySelector<HTMLButtonElement>('button[aria-label^="Remove "]:not([disabled])');
+			if (control) {
+				control.focus({ preventScroll: true });
+			} else {
+				addButtonRef.current?.focus({ preventScroll: true });
 			}
-			const nextSwap = document.querySelector<HTMLButtonElement>(
-				'button[aria-label^="Swap "]:not([disabled])',
-			);
-			if (nextSwap) {
-				nextSwap.focus();
-				return;
-			}
-			addButtonRef.current?.focus();
+			window.scrollTo(0, scrollY);
+			window.setTimeout(() => window.scrollTo(0, scrollY), 50);
 		}, 0);
 	};
 
-	const refreshAfterMissingItem = async () => {
+	const refreshAfterMissingItem = async (removedIndex: number, scrollY: number) => {
 		setActionError(PLAN_ITEM_GONE_MESSAGE);
 		setPendingRemoveId(null);
 		setPicker(null);
 		try {
 			const next = await getPlan(plan.id);
 			applyPlan(next);
-			focusPlanControl(next.items[0]?.title);
+			focusRecipeControl(neighbourRecipeId(next.items, removedIndex), scrollY);
 		} catch {
 			router.refresh();
-			focusPlanControl();
+			focusRecipeControl(undefined, scrollY);
 		}
 	};
 
@@ -148,6 +150,8 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 
 	const confirmRemove = async () => {
 		if (pendingRemoveId == null || planBusy) return;
+		const removedIndex = plan.items.findIndex((item) => item.recipeId === pendingRemoveId);
+		const scrollY = window.scrollY;
 		setBusyRecipeId(pendingRemoveId);
 		setActionError(null);
 		try {
@@ -155,10 +159,10 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 			const next = await removePlanItem(plan.id, pendingRemoveId);
 			applyPlan(next);
 			setPendingRemoveId(null);
-			focusPlanControl(next.items[0]?.title);
+			focusRecipeControl(neighbourRecipeId(next.items, removedIndex), scrollY);
 		} catch (err) {
 			if (isPlanItemMissing(err)) {
-				await refreshAfterMissingItem();
+				await refreshAfterMissingItem(removedIndex, scrollY);
 			} else {
 				setActionError(getUserFacingErrorMessage(err, "Could not remove that recipe"));
 			}
@@ -169,11 +173,16 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 
 	const pickRecipe = async (recipe: Recipe) => {
 		if (pickerBusy) return;
+		const swapping = picker !== "add" && picker != null;
+		const swappedIndex =
+			picker !== "add" && picker != null
+				? plan.items.findIndex((item) => item.recipeId === picker.swapRecipeId)
+				: -1;
+		const scrollY = window.scrollY;
 		setPickerBusy(true);
 		setActionError(null);
 		try {
 			await snapshotLegacyTicksBeforePlanEdit(plan.id);
-			const swapping = picker !== "add" && picker != null;
 			const next =
 				picker === "add"
 					? await addPlanItem(plan.id, recipe.id)
@@ -182,10 +191,10 @@ export default function PlanDetail({ initialPlan }: { initialPlan: Plan }) {
 						: plan;
 			applyPlan(next);
 			setPicker(null);
-			if (swapping) focusPlanControl(recipe.title);
+			if (swapping) focusRecipeControl(recipe.id, scrollY);
 		} catch (err) {
 			if (isPlanItemMissing(err)) {
-				await refreshAfterMissingItem();
+				await refreshAfterMissingItem(swappedIndex, scrollY);
 			} else {
 				setActionError(
 					getUserFacingErrorMessage(

@@ -98,6 +98,7 @@ export default function PlanItems({
 				return (
 					<li
 						key={item.recipeId}
+						data-plan-recipe-id={item.recipeId}
 						data-portion-override={override ? "true" : "false"}
 						className={`flex flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border px-4 py-3 ${rowClass(override)}`}
 					>
