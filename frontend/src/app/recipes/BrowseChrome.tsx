@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useTransition, type ReactNode } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import SearchBar from "./SearchBar";
 import BrowseControls from "./BrowseControls";
@@ -62,12 +62,12 @@ export default function BrowseChrome({
 		};
 	}, []);
 
-	const startNavigation = (navigate: () => void) => {
+	const startNavigation = useCallback((navigate: () => void) => {
 		startTransition(() => {
 			navigate();
 		});
 		setNavTick((tick) => tick + 1);
-	};
+	}, []);
 
 	const applyQuery = (next: BrowseQuery, mode: "push" | "replace" = "push") => {
 		startNavigation(() => {
@@ -75,13 +75,24 @@ export default function BrowseChrome({
 		});
 	};
 
-	const retry = () => {
+	const retry = useCallback(() => {
 		statusRef.current?.focus();
 		setRecovering(true);
 		startTransition(() => {
 			router.refresh();
 		});
-	};
+	}, [router]);
+
+	const noteSearchDraft = useCallback((value: string) => {
+		if (status === "search-error" && value !== query.q) {
+			setDraftRecovery(true);
+		}
+	}, [query.q, status]);
+
+	const navValue = useMemo(
+		() => ({ startNavigation, retry, noteSearchDraft }),
+		[startNavigation, retry, noteSearchDraft],
+	);
 
 	const holdingPrevious = (recovering || draftRecovery) && lastReadyRef.current !== null;
 	const showUpdating = pending || recovering || draftRecovery;
@@ -89,17 +100,7 @@ export default function BrowseChrome({
 	const visibleChildren = holdingPrevious ? lastReadyRef.current : children;
 
 	return (
-		<BrowseNavContext.Provider
-			value={{
-				startNavigation,
-				retry,
-				noteSearchDraft: (value: string) => {
-					if (status === "search-error" && value !== query.q) {
-						setDraftRecovery(true);
-					}
-				},
-			}}
-		>
+		<BrowseNavContext.Provider value={navValue}>
 			<div className="space-y-6">
 				<div id="search-bar" className="flex items-center justify-center">
 					<SearchBar

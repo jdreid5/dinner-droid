@@ -19,6 +19,8 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
 	const browseNav = useBrowseNav();
+	const browseNavRef = useRef(browseNav);
+	browseNavRef.current = browseNav;
 	const urlQuery = searchParams.get("q") ?? "";
 
 	const [searchTerm, setSearchTerm] = useState(urlQuery);
@@ -63,16 +65,18 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 				sort,
 			};
 
+			if (pendingQuery.current === searchTerm) return;
 			pendingQuery.current = searchTerm;
 
 			const mode = latest.q === "" && searchTerm !== "" ? "push" : "replace";
 			const go = () => navigateBrowse(router, pathname, next, mode);
-			if (browseNav) browseNav.startNavigation(go);
+			const nav = browseNavRef.current;
+			if (nav) nav.startNavigation(go);
 			else go();
 		}, SEARCH_DEBOUNCE_MS);
 
 		return () => clearTimeout(timeout);
-	}, [searchTerm, urlQuery, pathname, router, searchParams, browseNav]);
+	}, [searchTerm, urlQuery, pathname, router, searchParams]);
 
 	useEffect(() => {
 		pendingQuery.current = null;
