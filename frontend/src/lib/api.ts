@@ -689,10 +689,20 @@ export async function logout(): Promise<{ ok: boolean }> {
 }
 
 export async function getMe(): Promise<{ user: User }> {
-	const res = await fetch("/api/auth/me", { cache: "no-store" });
+	const res = await fetch(`${getApiBase()}/api/auth/me`, {
+		cache: "no-store",
+		headers: { ...(await authHeaders()) },
+	});
 	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? `Not authenticated (${res.status})`);
+		const body = await res.text();
+		let message = `Not authenticated (${res.status})`;
+		try {
+			const parsed = JSON.parse(body) as { error?: unknown };
+			if (typeof parsed.error === "string") message = parsed.error;
+		} catch {
+			// Keep the status message when the body is not JSON.
+		}
+		throw new ApiError(message, res.status, res.statusText, body);
 	}
 	return res.json();
 }

@@ -1256,6 +1256,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			return res.json(result);
 		} catch (err: unknown) {
 			if (err instanceof SearchUnavailableError) {
+				console.error("[GET /api/browse-recipes] Search is unavailable", err);
 				return res.status(503).json({ error: "Search is unavailable" });
 			}
 			return sendServerError(res, err, "GET /api/browse-recipes", true);

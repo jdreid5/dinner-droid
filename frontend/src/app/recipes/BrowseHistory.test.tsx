@@ -2,10 +2,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useEffect, useMemo, useState } from "react";
-import BrowseClient from "./BrowseClient";
-import { getBrowseRecipes } from "@/lib/api";
+import RecipesPage from "./page";
+import { getBrowseRecipes, getMe } from "@/lib/api";
 import { resetBrowseNavigationForTests } from "@/lib/browseNavigation";
-import { clearBrowseCache } from "@/lib/browseCache";
 
 const auth = vi.hoisted(() => ({
 	user: { id: 1, email: "cook@example.com", name: "Cook" } as { id: number; email: string; name: string } | null,
@@ -72,6 +71,7 @@ vi.mock("@/lib/api", async () => {
 	const actual = await vi.importActual<typeof import("@/lib/api")>("@/lib/api");
 	return {
 		...actual,
+		getMe: vi.fn(),
 		getBrowseRecipes: vi.fn(),
 	};
 });
@@ -88,10 +88,36 @@ function resultFor(url: string) {
 	};
 }
 
+function BrowseHarness() {
+	const [node, setNode] = useState<React.ReactNode>(null);
+	const [search, setSearch] = useState(window.location.search);
+	useEffect(() => {
+		const listener = () => setSearch(window.location.search);
+		historyListeners.add(listener);
+		window.addEventListener("popstate", listener);
+		return () => {
+			historyListeners.delete(listener);
+			window.removeEventListener("popstate", listener);
+		};
+	}, []);
+	useEffect(() => {
+		let cancelled = false;
+		const record = Object.fromEntries(new URLSearchParams(search).entries());
+		void RecipesPage({ searchParams: Promise.resolve(record) }).then((ui) => {
+			if (!cancelled) setNode(ui);
+		});
+		return () => {
+			cancelled = true;
+		};
+	}, [search]);
+	return node;
+}
+
 async function renderBrowse(path = "/recipes") {
 	window.history.replaceState({}, "", path);
+	vi.mocked(getMe).mockResolvedValue({ user: { id: 1, email: "cook@example.com", name: "Cook" } });
 	vi.mocked(getBrowseRecipes).mockImplementation(async () => resultFor(window.location.href));
-	render(<BrowseClient />);
+	render(<BrowseHarness />);
 	expect(await screen.findByLabelText("Cook time")).toBeInTheDocument();
 }
 
@@ -100,8 +126,8 @@ describe("Browse history", () => {
 		auth.user = { id: 1, email: "cook@example.com", name: "Cook" };
 		auth.loading = false;
 		resetBrowseNavigationForTests();
-		clearBrowseCache();
 		vi.mocked(getBrowseRecipes).mockReset();
+		vi.mocked(getMe).mockReset();
 		window.history.replaceState({}, "", "/recipes");
 	});
 

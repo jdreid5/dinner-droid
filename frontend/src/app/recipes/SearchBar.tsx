@@ -10,6 +10,7 @@ import {
 	readBrowseQuery,
 	readBrowseSearch,
 } from "@/lib/browseNavigation";
+import { useBrowseNav } from "./browseNav";
 
 const SEARCH_DEBOUNCE_MS = 300;
 
@@ -17,6 +18,7 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
+	const browseNav = useBrowseNav();
 	const urlQuery = searchParams.get("q") ?? "";
 
 	const [searchTerm, setSearchTerm] = useState(urlQuery);
@@ -63,21 +65,14 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 
 			pendingQuery.current = searchTerm;
 
-			if (latest.q === "" && searchTerm !== "") {
-				navigateBrowse(router, pathname, next, "push");
-				return;
-			}
-
-			if (searchTerm === "") {
-				navigateBrowse(router, pathname, next, "replace");
-				return;
-			}
-
-			navigateBrowse(router, pathname, next, "replace");
+			const mode = latest.q === "" && searchTerm !== "" ? "push" : "replace";
+			const go = () => navigateBrowse(router, pathname, next, mode);
+			if (browseNav) browseNav.startNavigation(go);
+			else go();
 		}, SEARCH_DEBOUNCE_MS);
 
 		return () => clearTimeout(timeout);
-	}, [searchTerm, urlQuery, pathname, router, searchParams]);
+	}, [searchTerm, urlQuery, pathname, router, searchParams, browseNav]);
 
 	useEffect(() => {
 		pendingQuery.current = null;

@@ -75,6 +75,15 @@ describe("browse sorting and paging", () => {
 		expect(sortBrowseRecipes(rows, "quickest", null).map((row) => row.id)).toEqual([3, 1, 2]);
 	});
 
+	it("breaks newest ties with the higher id", () => {
+		const createdAt = new Date("2024-07-01T00:00:00.000Z");
+		const rows = [
+			recipe({ id: 1, title: "Older id", createdAt }),
+			recipe({ id: 2, title: "Newer id", createdAt }),
+		];
+		expect(sortBrowseRecipes(rows, "newest", null).map((row) => row.id)).toEqual([2, 1]);
+	});
+
 	it("breaks title ties with id and ignores capitals", () => {
 		const rows = [
 			recipe({ id: 2, title: "apple cake", cookMinutes: 10 }),

@@ -345,6 +345,59 @@ describe("GET /api/browse-recipes", () => {
 		expect(JSON.stringify(res.body)).not.toContain("Other private");
 	});
 
+	it("keeps the search ranking when it differs from newest order", async () => {
+		const ranked = createApp({
+			prisma,
+			trustProxy: false,
+			env: { NODE_ENV: "test", BUILTIN_RECIPE_ALLOWLIST: ALLOWLIST },
+			browseSearchFn: async () => [ownerRecipeIds[0]!, ownerRecipeIds[2]!, ownerRecipeIds[1]!],
+		});
+		const res = await request(ranked).get("/api/browse-recipes?q=rank").set("Cookie", ownerCookie);
+		expect(res.body.items.map((item: { id: number }) => item.id)).toEqual([
+			ownerRecipeIds[0],
+			ownerRecipeIds[2],
+			ownerRecipeIds[1],
+		]);
+	});
+
+	it("counts only the signed-in user's favourites", async () => {
+		await prisma.favourite.create({
+			data: { userId: otherId, recipeId: ownerRecipeIds[1]! },
+		});
+		const res = await request(app).get("/api/browse-recipes?fav=1").set("Cookie", ownerCookie);
+		expect(res.body.items.map((item: { id: number }) => item.id)).toEqual([ownerRecipeIds[0]]);
+		expect(res.body.total).toBe(1);
+	});
+
+	it("counts missing filter values only among search matches", async () => {
+		const missing = await prisma.recipe.create({
+			data: {
+				title: "Search miss stew",
+				ownerId,
+				cookMinutes: 15,
+				calories: null,
+			},
+		});
+		try {
+			const unsearched = await request(app).get("/api/browse-recipes?kcal=800").set("Cookie", ownerCookie);
+			const searched = await request(app)
+				.get("/api/browse-recipes?q=pasta&kcal=800")
+				.set("Cookie", ownerCookie);
+			expect(unsearched.body.missingCount).toBeGreaterThan(0);
+			expect(searched.body.missingCount).toBe(0);
+			expect(JSON.stringify(searched.body)).not.toContain("Search miss stew");
+		} finally {
+			await prisma.recipe.delete({ where: { id: missing.id } });
+		}
+	});
+
+	it("puts the higher id first when newest recipes share a created time", async () => {
+		const res = await request(app).get("/api/browse-recipes").set("Cookie", ownerCookie);
+		const ids = res.body.items.map((item: { id: number }) => item.id);
+		expect(ids.indexOf(tieB)).toBeGreaterThanOrEqual(0);
+		expect(ids.indexOf(tieB)).toBeLessThan(ids.indexOf(tieA));
+	});
+
 	it("still finds the owner's match when another user has more than 100 better matches", async () => {
 		const seenIds: number[][] = [];
 		const isolating = createApp({
@@ -407,8 +460,16 @@ describe("GET /api/browse-recipes", () => {
 	});
 
 	it("returns 503 when search is down and still serves browse without a search", async () => {
+		const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
 		const down = await request(app).get("/api/browse-recipes?q=down").set("Cookie", ownerCookie);
 		expect(down.status).toBe(503);
+		expect(down.body).toEqual({ error: "Search is unavailable" });
+		expect(errorSpy).toHaveBeenCalled();
+		const logged = errorSpy.mock.calls.map((call) => call.map(String).join(" ")).join("\n");
+		expect(logged).toContain("Search is unavailable");
+		expect(logged).not.toContain("down");
+		expect(logged).not.toContain("owner@example.com");
+		errorSpy.mockRestore();
 		const list = await request(app).get("/api/browse-recipes").set("Cookie", ownerCookie);
 		expect(list.status).toBe(200);
 		expect(list.body.items.length).toBeGreaterThan(0);

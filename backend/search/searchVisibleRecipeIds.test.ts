@@ -65,6 +65,32 @@ describe("searchVisibleRecipeIds", () => {
 		expect(perform.mock.calls[1]?.[0].searches[0].page).toBe(2);
 	});
 
+	it("sends the short-search settings and does not ask for an exhaustive search", async () => {
+		const perform = vi.fn().mockResolvedValue({
+			results: [{ found: 1, hits: [{ document: { id: "1" } }] }],
+		});
+		installMultiSearch(perform);
+
+		await searchVisibleRecipeIds("pa", [1, 2]);
+
+		const sent = perform.mock.calls[0]?.[0].searches[0] as Record<string, unknown>;
+		expect(sent.max_candidates).toBe(10000);
+		expect(sent.include_fields).toBe("id");
+		expect(sent.highlight_fields).toBe("none");
+		expect(sent.highlight_full_fields).toBe("none");
+		expect(sent).not.toHaveProperty("exhaustive_search");
+	});
+
+	it("treats an error inside a multi_search reply as search unavailable", async () => {
+		installMultiSearch(
+			vi.fn().mockResolvedValue({
+				results: [{ error: "Request failed", code: 500 }],
+			}),
+		);
+
+		await expect(searchVisibleRecipeIds("soup", [1])).rejects.toBeInstanceOf(SearchUnavailableError);
+	});
+
 	it("drops hits that are not in the visible id list", async () => {
 		installMultiSearch(
 			vi.fn().mockResolvedValue({

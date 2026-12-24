@@ -138,8 +138,10 @@ export function recipeMissingOnlyFilteredValues(
 	return missingTime || missingKcal;
 }
 
+const titleCollator = new Intl.Collator("en", { sensitivity: "accent" });
+
 function compareTitleThenId(a: BrowseRecipeRow, b: BrowseRecipeRow): number {
-	const title = a.title.localeCompare(b.title, "en", { sensitivity: "accent" });
+	const title = titleCollator.compare(a.title, b.title);
 	if (title !== 0) return title;
 	return a.id - b.id;
 }

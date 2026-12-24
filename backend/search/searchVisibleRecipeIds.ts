@@ -54,6 +54,10 @@ export async function searchVisibleRecipeIds(
 						filter_by: filterBy,
 						per_page: TYPESENSE_MAX_PER_PAGE,
 						page,
+						max_candidates: 10000,
+						include_fields: "id",
+						highlight_fields: "none",
+						highlight_full_fields: "none",
 					},
 				],
 			});
