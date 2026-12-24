@@ -6,13 +6,27 @@ type RouterLike = {
 };
 
 let pendingSearch: string | null = null;
+let listeningForHistory = false;
 
 function normalizeSearch(search: string): string {
 	const trimmed = search.startsWith("?") ? search.slice(1) : search;
 	return new URLSearchParams(trimmed).toString();
 }
 
+function ensureHistoryListener(): void {
+	if (listeningForHistory || typeof window === "undefined") return;
+	listeningForHistory = true;
+	window.addEventListener("popstate", () => {
+		pendingSearch = null;
+	});
+}
+
+export function clearPendingBrowseSearch(): void {
+	pendingSearch = null;
+}
+
 export function readBrowseSearch(): string {
+	ensureHistoryListener();
 	if (pendingSearch !== null) return pendingSearch;
 	if (typeof window === "undefined") return "";
 	return window.location.search;
@@ -35,6 +49,7 @@ export function navigateBrowse(
 	query: BrowseQuery,
 	mode: "push" | "replace",
 ): string {
+	ensureHistoryListener();
 	const href = browseHref(pathname, query);
 	pendingSearch = href.includes("?") ? href.slice(href.indexOf("?")) : "";
 	if (mode === "push") {

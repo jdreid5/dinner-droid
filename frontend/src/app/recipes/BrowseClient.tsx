@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { useAuth } from "@/app/context/AuthContext";
@@ -23,10 +23,18 @@ import {
 	type BrowseRecipesResult,
 } from "@/lib/browseQuery";
 import {
+	clearPendingBrowseSearch,
 	markBrowseSearchSynced,
 	navigateBrowse,
 	readBrowseQuery,
 } from "@/lib/browseNavigation";
+import {
+	browseCacheUserId,
+	clearBrowseCache,
+	readBrowseCache,
+	rememberBrowseScroll,
+	writeBrowseCache,
+} from "@/lib/browseCache";
 import type { Recipe } from "@/app/types/recipe";
 
 type LoadState =
@@ -77,13 +85,22 @@ export default function BrowseClient() {
 		() => parseBrowseSearchParams(searchParams),
 		[searchParams],
 	);
+	const href = browseHref(pathname, query);
 
 	const [loadState, setLoadState] = useState<LoadState>({ status: "idle" });
 	const [updating, setUpdating] = useState(false);
+	const [liveText, setLiveText] = useState("");
+	const [searchDraft, setSearchDraft] = useState<string | null>(null);
 	const [visitorStatus, setVisitorStatus] = useState<"checking" | "signed-out" | "error">("checking");
 	const requestIdRef = useRef(0);
 	const lastResultRef = useRef<BrowseRecipesResult | null>(null);
 	const fallbackRef = useRef(false);
+	const statusRef = useRef<HTMLParagraphElement>(null);
+	const liveTextRef = useRef("");
+	const viewRef = useRef({ userId: user?.id ?? null, href });
+	const restoredScrollRef = useRef(false);
+	viewRef.current = { userId: user?.id ?? null, href };
+	liveTextRef.current = liveText;
 
 	useEffect(() => {
 		markBrowseSearchSynced(searchParams.toString() ? `?${searchParams.toString()}` : "");
@@ -99,8 +116,23 @@ export default function BrowseClient() {
 	const load = useCallback(async (nextQuery: BrowseQuery) => {
 		const requestId = ++requestIdRef.current;
 		const hadResults = lastResultRef.current !== null;
-		if (hadResults) setUpdating(true);
-		else setLoadState({ status: "loading" });
+		if (hadResults) {
+			setUpdating(true);
+			setLoadState({
+				status: "ready",
+				result: lastResultRef.current!,
+				fallback: fallbackRef.current,
+			});
+			if (
+				liveTextRef.current === "Couldn't load recipes" ||
+				liveTextRef.current === "Search isn't working right now"
+			) {
+				setLiveText("");
+			}
+		} else {
+			setLoadState({ status: "loading" });
+			setLiveText("");
+		}
 
 		try {
 			if (fallbackRef.current) {
@@ -124,6 +156,15 @@ export default function BrowseClient() {
 				};
 				lastResultRef.current = result;
 				setLoadState({ status: "ready", result, fallback: true });
+				setLiveText("");
+				if (user) {
+					writeBrowseCache({
+						userId: user.id,
+						href: browseHref(pathname, nextQuery),
+						result,
+						fallback: true,
+					});
+				}
 				return;
 			}
 
@@ -131,6 +172,23 @@ export default function BrowseClient() {
 			if (requestId !== requestIdRef.current) return;
 			lastResultRef.current = result;
 			setLoadState({ status: "ready", result, fallback: false });
+			const nextHref = browseHref(pathname, nextQuery);
+			const filtersOn = hasActiveBrowseFilters(nextQuery);
+			const searching = nextQuery.q.length > 0;
+			const catalogEmpty = result.total === 0 && !filtersOn && !searching;
+			setLiveText(
+				catalogEmpty
+					? ""
+					: countLabel(result.total, result.page, result.pageSize, result.items.length),
+			);
+			if (user) {
+				writeBrowseCache({
+					userId: user.id,
+					href: nextHref,
+					result,
+					fallback: false,
+				});
+			}
 		} catch (error) {
 			if (requestId !== requestIdRef.current) return;
 			if (error instanceof BrowseEndpointMissingError) {
@@ -156,29 +214,95 @@ export default function BrowseClient() {
 					};
 					lastResultRef.current = result;
 					setLoadState({ status: "ready", result, fallback: true });
+					setLiveText("");
+					if (user) {
+						writeBrowseCache({
+							userId: user.id,
+							href: browseHref(pathname, nextQuery),
+							result,
+							fallback: true,
+						});
+					}
 					return;
 				} catch {
 					if (requestId !== requestIdRef.current) return;
 					setLoadState({ status: "error" });
+					setLiveText("Couldn't load recipes");
 					return;
 				}
 			}
 			if (error instanceof BrowseSearchUnavailableError) {
 				setLoadState({ status: "search-error" });
+				setLiveText("Search isn't working right now");
 				return;
 			}
 			setLoadState({ status: "error" });
+			setLiveText("Couldn't load recipes");
 		} finally {
 			if (requestId === requestIdRef.current) {
 				setUpdating(false);
 			}
 		}
-	}, []);
+	}, [pathname, user]);
 
 	useEffect(() => {
-		if (authLoading || !user) return;
+		if (authLoading) return;
+		if (!user) {
+			clearBrowseCache();
+			clearPendingBrowseSearch();
+			lastResultRef.current = null;
+			fallbackRef.current = false;
+			setLiveText("");
+			return;
+		}
+		const cachedUserId = browseCacheUserId();
+		if (cachedUserId !== null && cachedUserId !== user.id) {
+			clearBrowseCache();
+			lastResultRef.current = null;
+			fallbackRef.current = false;
+		}
+		const cached = readBrowseCache(user.id, href);
+		if (cached) {
+			lastResultRef.current = cached.result;
+			fallbackRef.current = cached.fallback;
+			setLoadState({ status: "ready", result: cached.result, fallback: cached.fallback });
+			if (!cached.fallback) {
+				const filtersOn = hasActiveBrowseFilters(query);
+				const searching = query.q.length > 0;
+				const catalogEmpty = cached.result.total === 0 && !filtersOn && !searching;
+				setLiveText(
+					catalogEmpty
+						? ""
+						: countLabel(
+								cached.result.total,
+								cached.result.page,
+								cached.result.pageSize,
+								cached.result.items.length,
+							),
+				);
+			}
+		}
 		void load(query);
-	}, [authLoading, user, query, load]);
+	}, [authLoading, user, query, href, load]);
+
+	useLayoutEffect(() => {
+		if (!user || restoredScrollRef.current) return;
+		const cached = readBrowseCache(user.id, href);
+		if (!cached || cached.scrollY <= 0) return;
+		if (loadState.status !== "ready") return;
+		restoredScrollRef.current = true;
+		window.scrollTo(0, cached.scrollY);
+	}, [user, href, loadState]);
+
+	useEffect(() => {
+		return () => {
+			const current = viewRef.current;
+			if (current.userId !== null) {
+				rememberBrowseScroll(current.userId, current.href, window.scrollY);
+			}
+			clearPendingBrowseSearch();
+		};
+	}, []);
 
 	useEffect(() => {
 		if (authLoading || user) return;
@@ -234,8 +358,13 @@ export default function BrowseClient() {
 		);
 	}
 
-	const result = loadState.status === "ready" ? loadState.result : lastResultRef.current;
-	const fallback = loadState.status === "ready" ? loadState.fallback : fallbackRef.current;
+	const cached = readBrowseCache(user.id, href);
+	const result =
+		loadState.status === "ready"
+			? loadState.result
+			: cached?.result ?? lastResultRef.current;
+	const fallback =
+		loadState.status === "ready" ? loadState.fallback : cached?.fallback ?? fallbackRef.current;
 	const filtersOn = hasActiveBrowseFilters(query);
 	const searching = query.q.length > 0;
 	const catalogEmpty =
@@ -244,14 +373,26 @@ export default function BrowseClient() {
 		result.total === 0 &&
 		!filtersOn &&
 		!searching &&
-		loadState.status === "ready";
+		(loadState.status === "ready" || cached !== null);
 
 	const showControls = !fallback && !catalogEmpty;
+	const showError = loadState.status === "error";
+	const recoveringSearch =
+		loadState.status === "search-error" && searchDraft !== null && searchDraft !== query.q;
+	const showSearchError = loadState.status === "search-error" && !recoveringSearch;
+	const showList = !showError && !showSearchError && result !== null;
 
 	return (
 		<div className="space-y-6">
 			<div id="search-bar" className="flex items-center justify-center">
-				<SearchBar />
+				<SearchBar
+					onDraftChange={(value) => {
+						setSearchDraft(value);
+						if (loadState.status === "search-error" && value !== query.q) {
+							setLiveText("");
+						}
+					}}
+				/>
 			</div>
 
 			{showControls && (
@@ -264,39 +405,53 @@ export default function BrowseClient() {
 				/>
 			)}
 
-			{updating && (
-				<p className="text-center text-sm text-muted" aria-live="polite">
+			{(updating || recoveringSearch) && (
+				<p className="text-center text-sm text-muted">
 					Updating
 				</p>
 			)}
 
-			{loadState.status === "error" && (
-				<div className="mx-auto max-w-md py-16 text-center">
-					<p className="font-serif text-xl text-ink">Couldn't load recipes</p>
+			{loadState.status === "loading" && !result && (
+				<p className="text-center text-sm text-muted">Loading recipes…</p>
+			)}
+
+			<p
+				ref={statusRef}
+				tabIndex={-1}
+				className={
+					showError || showSearchError
+						? "text-center font-serif text-xl text-ink outline-none"
+						: "text-sm text-muted outline-none"
+				}
+				aria-live="polite"
+				aria-atomic="true"
+			>
+				{recoveringSearch ? "" : liveText}
+			</p>
+
+			{showError && (
+				<div className="mx-auto max-w-md py-8 text-center">
 					<button
 						type="button"
-						className="mt-6 inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-white"
-						onClick={() => void load(query)}
+						className="inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-white"
+						onClick={() => {
+							statusRef.current?.focus();
+							void load(query);
+						}}
 					>
 						Try again
 					</button>
 				</div>
 			)}
 
-			{loadState.status === "search-error" && (
-				<div className="mx-auto max-w-md py-16 text-center">
-					<p className="font-serif text-xl text-ink">Search isn't working right now</p>
-					<p className="mt-2 text-sm text-muted">Browse without a search still works.</p>
+			{showSearchError && (
+				<div className="mx-auto max-w-md py-8 text-center">
+					<p className="text-sm text-muted">Browse without a search still works.</p>
 				</div>
 			)}
 
-			{loadState.status !== "error" && loadState.status !== "search-error" && result && (
+			{showList && result && (
 				<>
-					{!fallback && !catalogEmpty && (
-						<p className="text-sm text-muted" aria-live="polite">
-							{countLabel(result.total, result.page, result.pageSize, result.items.length)}
-						</p>
-					)}
 					{!fallback && missingLabel(query, result.missingCount) && (
 						<p className="text-sm text-muted">{missingLabel(query, result.missingCount)}</p>
 					)}

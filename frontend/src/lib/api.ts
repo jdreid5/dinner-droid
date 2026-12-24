@@ -169,7 +169,18 @@ export async function getBrowseRecipes(query: BrowseQuery): Promise<BrowseRecipe
 		throw new BrowseEndpointMissingError();
 	}
 	if (res.status === 503) {
-		throw new BrowseSearchUnavailableError();
+		const body = await res.text();
+		let searchUnavailable = false;
+		try {
+			const parsed = JSON.parse(body) as { error?: unknown };
+			searchUnavailable = parsed.error === "Search is unavailable";
+		} catch {
+			searchUnavailable = false;
+		}
+		if (searchUnavailable && query.q) {
+			throw new BrowseSearchUnavailableError();
+		}
+		throw new Error(`Failed to fetch recipes: ${res.statusText}`);
 	}
 	if (!res.ok) {
 		throw new Error(`Failed to fetch recipes: ${res.statusText}`);

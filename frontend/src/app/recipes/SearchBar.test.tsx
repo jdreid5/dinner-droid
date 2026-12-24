@@ -145,7 +145,7 @@ describe("SearchBar", () => {
 		expect(navigation.back).not.toHaveBeenCalled();
 	});
 
-	it("pops the search history entry when the field is cleared after a search started here", async () => {
+	it("replaces the address when the field is cleared after a search started here", async () => {
 		const view = render(<SearchBar />);
 
 		typeQuery("soup");
@@ -157,9 +157,11 @@ describe("SearchBar", () => {
 		typeQuery("");
 		await vi.advanceTimersByTimeAsync(300);
 
-		expect(navigation.back).toHaveBeenCalledOnce();
+		expect(navigation.back).not.toHaveBeenCalled();
 		expect(navigation.push).not.toHaveBeenCalled();
-		expect(navigation.replace).not.toHaveBeenCalled();
+		expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/recipes", {
+			scroll: false,
+		});
 	});
 
 	it("replaces a shared query with the bare path, without a trailing question mark", async () => {
@@ -189,7 +191,7 @@ describe("SearchBar", () => {
 		expect(navigation.back).not.toHaveBeenCalled();
 	});
 
-	it("does not go back when a later filter change means the previous entry is a different address", async () => {
+	it("keeps the current filters when the search is cleared after a later filter change", async () => {
 		const view = render(<SearchBar />);
 
 		typeQuery("soup");

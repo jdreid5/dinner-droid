@@ -9,6 +9,7 @@ import {
 	getRecipes,
 } from "@/lib/api";
 import { resetBrowseNavigationForTests } from "@/lib/browseNavigation";
+import { clearBrowseCache, readBrowseCache, writeBrowseCache } from "@/lib/browseCache";
 
 const auth = vi.hoisted(() => ({
 	user: { id: 1, email: "cook@example.com", name: "Cook" } as { id: number; email: string; name: string } | null,
@@ -75,6 +76,7 @@ describe("BrowseClient", () => {
 		navigation.params = new URLSearchParams();
 		window.history.replaceState({}, "", "/recipes");
 		resetBrowseNavigationForTests();
+		clearBrowseCache();
 		vi.mocked(getBrowseRecipes).mockReset();
 		vi.mocked(getRecipes).mockReset();
 	});
@@ -212,5 +214,113 @@ describe("BrowseClient", () => {
 		await waitFor(() => {
 			expect(screen.queryByText("Old stew 520 kcal")).not.toBeInTheDocument();
 		});
+	});
+
+	it("shows a load error for a 503 without a search, and a search error only when the API says search is unavailable", async () => {
+		vi.mocked(getBrowseRecipes).mockRejectedValueOnce(new Error("Failed to fetch recipes: Service Unavailable"));
+		const view = render(<BrowseClient />);
+		expect(await screen.findByText("Couldn't load recipes")).toBeInTheDocument();
+		expect(screen.queryByText("Search isn't working right now")).not.toBeInTheDocument();
+		view.unmount();
+
+		navigation.params = new URLSearchParams("q=soup");
+		vi.mocked(getBrowseRecipes).mockRejectedValueOnce(new BrowseSearchUnavailableError());
+		render(<BrowseClient />);
+		expect(await screen.findByText("Search isn't working right now")).toBeInTheDocument();
+		expect(screen.queryByText("Couldn't load recipes")).not.toBeInTheDocument();
+	});
+
+	it("replaces an earlier error with the previous list while Try again is in flight", async () => {
+		vi.mocked(getBrowseRecipes).mockResolvedValueOnce({
+			items: [recipe(1, "Stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		const user = userEvent.setup();
+		const view = render(<BrowseClient />);
+		expect(await screen.findByText("Stew 520 kcal")).toBeInTheDocument();
+
+		vi.mocked(getBrowseRecipes).mockRejectedValueOnce(new Error("offline"));
+		navigation.params = new URLSearchParams("time=30");
+		view.rerender(<BrowseClient />);
+		expect(await screen.findByText("Couldn't load recipes")).toBeInTheDocument();
+
+		let resolveRetry: (value: unknown) => void = () => {};
+		vi.mocked(getBrowseRecipes).mockImplementationOnce(
+			() =>
+				new Promise((resolve) => {
+					resolveRetry = resolve;
+				}),
+		);
+		await user.click(screen.getByRole("button", { name: "Try again" }));
+		expect(screen.queryByText("Couldn't load recipes")).not.toBeInTheDocument();
+		expect(screen.getByText("Updating")).toBeInTheDocument();
+		expect(screen.getByText("Stew 520 kcal")).toBeInTheDocument();
+		expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+		expect(document.activeElement).toBe(document.querySelector("[aria-live='polite']"));
+
+		resolveRetry({
+			items: [recipe(2, "Quick stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		expect(await screen.findByText("Quick stew 520 kcal")).toBeInTheDocument();
+	});
+
+	it("keeps one always-present live region for the final count", async () => {
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(1, "Stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		render(<BrowseClient />);
+		const live = await screen.findByText("1 recipe");
+		expect(live).toHaveAttribute("aria-live", "polite");
+		expect(document.querySelectorAll("[aria-live]")).toHaveLength(1);
+		expect(screen.queryByText("Updating")).not.toBeInTheDocument();
+	});
+
+	it("does not show one account's cached recipes to another account", async () => {
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(1, "Owner stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		const view = render(<BrowseClient />);
+		expect(await screen.findByText("Owner stew 520 kcal")).toBeInTheDocument();
+		expect(readBrowseCache(1, "/recipes")?.result.items[0]?.title).toBe("Owner stew");
+
+		auth.user = null;
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [],
+			total: 0,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		view.rerender(<BrowseClient />);
+		expect(await screen.findByText("Sign in to see your recipes")).toBeInTheDocument();
+		expect(screen.queryByText("Owner stew 520 kcal")).not.toBeInTheDocument();
+		expect(readBrowseCache(1, "/recipes")).toBeNull();
+
+		auth.user = { id: 2, email: "other@example.com", name: "Other" };
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(2, "Other stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		view.rerender(<BrowseClient />);
+		expect(await screen.findByText("Other stew 520 kcal")).toBeInTheDocument();
+		expect(screen.queryByText("Owner stew 520 kcal")).not.toBeInTheDocument();
 	});
 });

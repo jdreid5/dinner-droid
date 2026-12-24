@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/app/components/ui";
-import { browseHref, defaultBrowseSort } from "@/lib/browseQuery";
+import { defaultBrowseSort } from "@/lib/browseQuery";
 import {
 	markBrowseSearchSynced,
 	navigateBrowse,
@@ -13,7 +13,7 @@ import {
 
 const SEARCH_DEBOUNCE_MS = 300;
 
-export default function SearchBar() {
+export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: string) => void }) {
 	const router = useRouter();
 	const pathname = usePathname();
 	const searchParams = useSearchParams();
@@ -22,23 +22,19 @@ export default function SearchBar() {
 	const [searchTerm, setSearchTerm] = useState(urlQuery);
 	const [seenUrlQuery, setSeenUrlQuery] = useState(urlQuery);
 	const pendingQuery = useRef<string | null>(null);
-	const searchReturnHref = useRef<string | null>(null);
 
 	if (urlQuery !== seenUrlQuery) {
 		const landed =
 			pendingQuery.current !== null && urlQuery === pendingQuery.current;
 		if (!landed) {
 			setSearchTerm(urlQuery);
-			searchReturnHref.current = null;
-		}
-		if (urlQuery === "") {
-			searchReturnHref.current = null;
 		}
 		setSeenUrlQuery(urlQuery);
 	}
 
 	const handleOnChange = (event: ChangeEvent<HTMLInputElement>) => {
 		setSearchTerm(event.target.value);
+		onDraftChange?.(event.target.value);
 	};
 
 	useEffect(() => {
@@ -68,19 +64,11 @@ export default function SearchBar() {
 			pendingQuery.current = searchTerm;
 
 			if (latest.q === "" && searchTerm !== "") {
-				searchReturnHref.current = browseHref(pathname, { ...latest, q: "", page: 1 });
 				navigateBrowse(router, pathname, next, "push");
 				return;
 			}
 
 			if (searchTerm === "") {
-				const target = browseHref(pathname, next);
-				if (searchReturnHref.current !== null && searchReturnHref.current === target) {
-					searchReturnHref.current = null;
-					router.back();
-					return;
-				}
-				searchReturnHref.current = null;
 				navigateBrowse(router, pathname, next, "replace");
 				return;
 			}
