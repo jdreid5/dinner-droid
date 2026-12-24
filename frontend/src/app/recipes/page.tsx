@@ -42,6 +42,7 @@ function countLabel(total: number, page: number, pageSize: number, itemCount: nu
 	if (total <= pageSize) return `${total} ${noun}`;
 	const start = (page - 1) * pageSize + 1;
 	const end = start + itemCount - 1;
+	if (start === end) return `${total} ${noun}, showing ${start}`;
 	return `${total} ${noun}, showing ${start} to ${end}`;
 }
 
@@ -108,14 +109,19 @@ export default async function RecipesPage({
 	searchParams: Promise<{ [key: string]: string | string[] | undefined }>;
 }) {
 	const query = parseBrowseSearchParams(await searchParams);
+	const cookiePresent = await hasSessionCookie();
+	const browsePromise = cookiePresent ? loadSignedInBrowse(query) : null;
+	if (browsePromise) {
+		void browsePromise.catch(() => {});
+	}
 	const session = await readSession();
 
 	let body: ReactNode = null;
 
 	if (session === "signed-out") {
 		body = <SignInPrompt />;
-	} else if (session === "unavailable" && (await hasSessionCookie())) {
-		body = await signedInBrowse(query);
+	} else if (session === "unavailable" && cookiePresent) {
+		body = renderSignedInBrowse(query, await (browsePromise ?? loadSignedInBrowse(query)), false);
 	} else if (session === "unavailable") {
 		try {
 			await getBrowseRecipes(query);
@@ -133,7 +139,7 @@ export default async function RecipesPage({
 			}
 		}
 	} else {
-		body = await signedInBrowse(query);
+		body = renderSignedInBrowse(query, await (browsePromise ?? loadSignedInBrowse(query)), true);
 	}
 
 	return (
@@ -157,10 +163,16 @@ export default async function RecipesPage({
 	);
 }
 
-async function signedInBrowse(query: BrowseQuery) {
+type SignedInBrowseLoad = {
+	result: BrowseRecipesResult | null;
+	fallbackRecipes: Recipe[] | null;
+	status: "ready" | "error" | "search-error" | "fallback";
+};
+
+async function loadSignedInBrowse(query: BrowseQuery): Promise<SignedInBrowseLoad> {
 	let result: BrowseRecipesResult | null = null;
 	let fallbackRecipes: Recipe[] | null = null;
-	let status: "ready" | "error" | "search-error" | "fallback" = "ready";
+	let status: SignedInBrowseLoad["status"] = "ready";
 
 	try {
 		result = await getBrowseRecipes(query);
@@ -179,14 +191,32 @@ async function signedInBrowse(query: BrowseQuery) {
 		}
 	}
 
+	return { result, fallbackRecipes, status };
+}
+
+function renderSignedInBrowse(query: BrowseQuery, loaded: SignedInBrowseLoad, sessionConfirmed: boolean) {
+	let { result, fallbackRecipes, status } = loaded;
+
 	const filtersOn = hasActiveBrowseFilters(query);
 	const searching = query.q.length > 0;
 	const catalogEmpty =
+		sessionConfirmed &&
 		status === "ready" &&
 		result !== null &&
 		result.total === 0 &&
 		!filtersOn &&
 		!searching;
+	if (
+		!sessionConfirmed &&
+		status === "ready" &&
+		result !== null &&
+		result.total === 0 &&
+		!filtersOn &&
+		!searching
+	) {
+		status = "error";
+		result = null;
+	}
 	const showControls = status !== "fallback" && !catalogEmpty;
 	const liveText =
 		status === "error"
@@ -264,7 +294,12 @@ async function signedInBrowse(query: BrowseQuery) {
 							</div>
 						)}
 						{result.total > result.pageSize && (
-							<nav className="flex items-center justify-center gap-4" aria-label="Recipe pages">
+							<nav
+								className="flex items-center justify-center gap-4"
+								aria-label="Recipe pages"
+								data-total={result.total}
+								data-page-size={result.pageSize}
+							>
 								{result.page > 1 ? (
 									<Link
 										href={browseHref("/recipes", { ...query, page: result.page - 1 })}

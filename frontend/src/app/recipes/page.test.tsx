@@ -19,6 +19,15 @@ const navigation = vi.hoisted(() => ({
 	params: new URLSearchParams(),
 }));
 
+const sessionCookie = vi.hoisted(() => ({ value: null as string | null }));
+
+vi.mock("next/headers", () => ({
+	cookies: async () => ({
+		get: (name: string) =>
+			name === "dd_session" && sessionCookie.value ? { value: sessionCookie.value } : undefined,
+	}),
+}));
+
 vi.mock("next/navigation", () => ({
 	useRouter: () => ({
 		push: navigation.push,
@@ -82,6 +91,7 @@ describe("recipes page", () => {
 		navigation.replace.mockReset();
 		navigation.refresh.mockReset();
 		navigation.params = new URLSearchParams();
+		sessionCookie.value = null;
 		window.history.replaceState({}, "", "/recipes");
 		resetBrowseNavigationForTests();
 		vi.mocked(getMe).mockReset();
@@ -134,10 +144,23 @@ describe("recipes page", () => {
 			pageSize: 24,
 		});
 		await renderPage();
-		expect(screen.getByText("60 recipes, showing 1 to 1")).toBeInTheDocument();
+		expect(screen.getByText("60 recipes, showing 1")).toBeInTheDocument();
 		expect(screen.getByText("Stew 520 kcal")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute("href", "/recipes?page=2");
 		expect(getBrowseRecipes).toHaveBeenCalledTimes(1);
+	});
+
+	it("names a single recipe on a later page without a range", async () => {
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(49, "Last stew")],
+			total: 49,
+			missingCount: 0,
+			page: 3,
+			pageSize: 24,
+		});
+		await renderPage("page=3");
+		expect(screen.getByText("49 recipes, showing 49")).toBeInTheDocument();
+		expect(screen.queryByText("49 recipes, showing 49 to 49")).not.toBeInTheDocument();
 	});
 
 	it("shows protein only while sorting by highest protein", async () => {
@@ -205,6 +228,78 @@ describe("recipes page", () => {
 		expect(screen.getByText("Couldn't load recipes")).toBeInTheDocument();
 		await user.click(screen.getByRole("button", { name: "Try again" }));
 		expect(navigation.refresh).toHaveBeenCalled();
+	});
+
+	it("keeps browse results when the session check fails and a cookie is present", async () => {
+		sessionCookie.value = "session-cookie";
+		vi.mocked(getMe).mockRejectedValue(new Error("offline"));
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(1, "Stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		await renderPage();
+		expect(screen.getByText("Stew 520 kcal")).toBeInTheDocument();
+		expect(screen.queryByText("Sign in to see your recipes")).not.toBeInTheDocument();
+		expect(getBrowseRecipes).toHaveBeenCalled();
+	});
+
+	it("does not call an unconfirmed empty catalog a new account", async () => {
+		sessionCookie.value = "session-cookie";
+		vi.mocked(getMe).mockRejectedValue(new Error("offline"));
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [],
+			total: 0,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		await renderPage();
+		expect(screen.getByText("Couldn't load recipes")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+		expect(screen.queryByText("You haven't added any recipes yet")).not.toBeInTheDocument();
+	});
+
+	it("starts the signed-in browse request before the session check finishes", async () => {
+		sessionCookie.value = "session-cookie";
+		let releaseMe: (value: { user: { id: number; email: string; name: string } }) => void = () => {};
+		vi.mocked(getMe).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					releaseMe = resolve;
+				}),
+		);
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(1, "Stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		const pending = RecipesPage({ searchParams: Promise.resolve({}) });
+		await vi.waitFor(() => expect(getBrowseRecipes).toHaveBeenCalledTimes(1));
+		expect(getMe).toHaveBeenCalledTimes(1);
+		releaseMe({ user: { id: 1, email: "cook@example.com", name: "Cook" } });
+		render(await pending);
+		expect(screen.getByText("Stew 520 kcal")).toBeInTheDocument();
+		expect(getBrowseRecipes).toHaveBeenCalledTimes(1);
+	});
+
+	it("ignores a repeated search value in both the box and the list", async () => {
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(1, "Stew")],
+			total: 1,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
+		navigation.params = new URLSearchParams("q=a&q=b");
+		render(await RecipesPage({ searchParams: Promise.resolve({ q: ["a", "b"] }) }));
+		expect(screen.getByRole("searchbox", { name: "Search recipes" })).toHaveValue("");
+		expect(getBrowseRecipes).toHaveBeenCalledWith(expect.objectContaining({ q: "" }));
+		expect(screen.getByText("Stew 520 kcal")).toBeInTheDocument();
 	});
 
 	it("keeps one always-present live region for the final count", async () => {

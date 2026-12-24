@@ -3,12 +3,14 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/app/components/ui";
-import { defaultBrowseSort } from "@/lib/browseQuery";
+import { defaultBrowseSort, parseBrowseSearchParams } from "@/lib/browseQuery";
 import {
+	browseAddressEpoch,
 	markBrowseSearchSynced,
 	navigateBrowse,
 	readBrowseQuery,
 	readBrowseSearch,
+	subscribeBrowseAddress,
 } from "@/lib/browseNavigation";
 import { useBrowseNav } from "./browseNav";
 
@@ -21,11 +23,12 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 	const browseNav = useBrowseNav();
 	const browseNavRef = useRef(browseNav);
 	browseNavRef.current = browseNav;
-	const urlQuery = searchParams.get("q") ?? "";
+	const urlQuery = parseBrowseSearchParams(searchParams).q;
 
 	const [searchTerm, setSearchTerm] = useState(urlQuery);
 	const [seenUrlQuery, setSeenUrlQuery] = useState(urlQuery);
 	const pendingQuery = useRef<string | null>(null);
+	const draftEpoch = useRef(browseAddressEpoch());
 
 	if (urlQuery !== seenUrlQuery) {
 		const landed =
@@ -37,6 +40,7 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 	}
 
 	const handleOnChange = (event: ChangeEvent<HTMLInputElement>) => {
+		draftEpoch.current = browseAddressEpoch();
 		setSearchTerm(event.target.value);
 		onDraftChange?.(event.target.value);
 	};
@@ -46,9 +50,15 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 	}, [searchParams]);
 
 	useEffect(() => {
-		if (searchTerm === urlQuery) return;
+		const addressQuery =
+			typeof window === "undefined"
+				? urlQuery
+				: parseBrowseSearchParams(new URLSearchParams(window.location.search)).q;
+		if (searchTerm === urlQuery || searchTerm.trim() === addressQuery) return;
 
+		const scheduledEpoch = draftEpoch.current;
 		const timeout = setTimeout(() => {
+			if (browseAddressEpoch() !== scheduledEpoch) return;
 			const latest = readBrowseQuery();
 			const params = new URLSearchParams(readBrowseSearch().replace(/^\?/, ""));
 			let sort = latest.sort;
@@ -81,6 +91,16 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 	useEffect(() => {
 		pendingQuery.current = null;
 	}, [urlQuery]);
+
+	useEffect(() => {
+		return subscribeBrowseAddress(() => {
+			const next = parseBrowseSearchParams(new URLSearchParams(window.location.search)).q;
+			pendingQuery.current = null;
+			draftEpoch.current = browseAddressEpoch();
+			setSearchTerm(next);
+			setSeenUrlQuery(next);
+		});
+	}, []);
 
 	return (
 		<div className="relative w-full max-w-md">

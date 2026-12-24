@@ -9,6 +9,7 @@ import {
 	getUserFacingErrorMessage,
 	BrowseSearchUnavailableError,
 	getBrowseRecipes,
+	getMe,
 	importRecipe,
 	signup,
 	updatePlanItemPortions,
@@ -448,6 +449,40 @@ const emptyBrowseQuery = {
 	sort: "newest" as const,
 	page: 1,
 };
+
+describe("browse session requests", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("fetches the session and the browse list without caching", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const url = String(input);
+			if (url.includes("/api/auth/me")) {
+				return new Response(JSON.stringify({ user: { id: 1, email: "cook@example.com", name: "Cook" } }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return new Response(
+				JSON.stringify({ items: [], total: 0, missingCount: 0, page: 1, pageSize: 24 }),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		});
+
+		await getMe();
+		await getBrowseRecipes(emptyBrowseQuery);
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			expect.stringContaining("/api/auth/me"),
+			expect.objectContaining({ cache: "no-store" }),
+		);
+		expect(fetchSpy).toHaveBeenCalledWith(
+			expect.stringContaining("/api/browse-recipes"),
+			expect.objectContaining({ cache: "no-store" }),
+		);
+	});
+});
 
 describe("getBrowseRecipes", () => {
 	afterEach(() => {

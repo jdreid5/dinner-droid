@@ -3,9 +3,9 @@
 import { createContext, useContext } from "react";
 
 type BrowseNavValue = {
-	startNavigation: (navigate: () => void) => void;
+	startNavigation: (navigate: () => unknown) => void;
 	retry: () => void;
-	noteSearchDraft: (value: string) => void;
+	requestCountFocus: () => void;
 };
 
 export const BrowseNavContext = createContext<BrowseNavValue | null>(null);

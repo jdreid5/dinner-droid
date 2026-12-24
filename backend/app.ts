@@ -1024,6 +1024,26 @@ const planWithItemsInclude = {
 	},
 };
 
+function searchUnavailableDetail(err: unknown): string | null {
+	const seen = new Set<unknown>();
+	let current: unknown = err;
+	while (current && typeof current === "object" && !seen.has(current)) {
+		seen.add(current);
+		const record = current as {
+			code?: unknown;
+			httpStatus?: unknown;
+			response?: { status?: unknown };
+			cause?: unknown;
+		};
+		const status = record.httpStatus ?? record.response?.status;
+		if (typeof status === "number" && Number.isFinite(status)) return String(status);
+		if (typeof record.code === "string" && record.code.length > 0) return record.code;
+		if (typeof record.code === "number" && Number.isFinite(record.code)) return String(record.code);
+		current = record.cause;
+	}
+	return null;
+}
+
 export function createApp(options: CreateAppOptions = {}): Express {
 	const env = options.env ?? process.env;
 	const frontendOrigin = options.frontendOrigin ?? resolveFrontendOrigin(env);
@@ -1256,7 +1276,12 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			return res.json(result);
 		} catch (err: unknown) {
 			if (err instanceof SearchUnavailableError) {
-				console.error("[GET /api/browse-recipes] Search is unavailable", err);
+				const detail = searchUnavailableDetail(err);
+				console.error(
+					detail
+						? `[GET /api/browse-recipes] Search is unavailable (${detail})`
+						: "[GET /api/browse-recipes] Search is unavailable",
+				);
 				return res.status(503).json({ error: "Search is unavailable" });
 			}
 			return sendServerError(res, err, "GET /api/browse-recipes", true);

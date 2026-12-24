@@ -5,12 +5,14 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import SearchBar from "./SearchBar";
 import BrowseControls from "./BrowseControls";
 import { BrowseNavContext } from "./browseNav";
-import { parseBrowseSearchParams, type BrowseQuery } from "@/lib/browseQuery";
+import { browseHref, parseBrowseSearchParams, type BrowseQuery } from "@/lib/browseQuery";
 import {
 	clearPendingBrowseSearch,
-	markBrowseSearchSynced,
+	noteBrowseAddressLanded,
 	navigateBrowse,
-	readBrowseSearch,
+	readPendingBrowseSearch,
+	settleBrowseAddress,
+	subscribeBrowseAddress,
 } from "@/lib/browseNavigation";
 
 type BrowseChromeProps = {
@@ -20,6 +22,19 @@ type BrowseChromeProps = {
 	showControls: boolean;
 	children: ReactNode;
 };
+
+function searchFromQuery(query: BrowseQuery): string {
+	const href = browseHref("/recipes", query);
+	const index = href.indexOf("?");
+	return index === -1 ? "" : href.slice(index);
+}
+
+function sameSearch(left: string, right: string): boolean {
+	return (
+		new URLSearchParams(left.replace(/^\?/, "")).toString() ===
+		new URLSearchParams(right.replace(/^\?/, "")).toString()
+	);
+}
 
 export default function BrowseChrome({
 	query,
@@ -35,8 +50,15 @@ export default function BrowseChrome({
 	const [navTick, setNavTick] = useState(0);
 	const [recovering, setRecovering] = useState(false);
 	const [draftRecovery, setDraftRecovery] = useState(false);
+	const [routePending, setRoutePending] = useState(false);
 	const lastReadyRef = useRef<ReactNode>(null);
 	const statusRef = useRef<HTMLParagraphElement>(null);
+	const wasPendingRef = useRef(false);
+	const countFocusRef = useRef(false);
+	const focusOriginRef = useRef<Element | null>(null);
+	const scrollListRef = useRef(false);
+	const routeOriginRef = useRef<string | null>(null);
+	const awaitingAddressRef = useRef(false);
 
 	if (status === "ready" || status === "fallback") {
 		lastReadyRef.current = children;
@@ -45,16 +67,68 @@ export default function BrowseChrome({
 	const displayQuery = useMemo(() => {
 		void navTick;
 		if (typeof window === "undefined") return query;
-		const pendingSearch = readBrowseSearch();
-		if (!pendingSearch) return query;
+		const pendingSearch = readPendingBrowseSearch();
+		if (pendingSearch === null) {
+			return parseBrowseSearchParams(new URLSearchParams(window.location.search));
+		}
 		return parseBrowseSearchParams(new URLSearchParams(pendingSearch.replace(/^\?/, "")));
 	}, [navTick, query]);
 
+	const listPending =
+		displayQuery.q !== query.q ||
+		displayQuery.time !== query.time ||
+		displayQuery.kcal !== query.kcal ||
+		displayQuery.fav !== query.fav ||
+		displayQuery.sort !== query.sort ||
+		displayQuery.page !== query.page;
+
+	const requestCountFocus = useCallback(() => {
+		countFocusRef.current = true;
+		focusOriginRef.current = document.activeElement;
+	}, []);
+
+	const startNavigation = useCallback((navigate: () => unknown) => {
+		startTransition(async () => {
+			await navigate();
+		});
+		setNavTick((tick) => tick + 1);
+	}, []);
+
+	const retry = useCallback(() => {
+		statusRef.current?.focus();
+		setRecovering(true);
+		startTransition(async () => {
+			await router.refresh();
+		});
+	}, [router]);
+
 	useEffect(() => {
-		markBrowseSearchSynced(searchParams.toString() ? `?${searchParams.toString()}` : "");
+		return subscribeBrowseAddress(() => {
+			setNavTick((tick) => tick + 1);
+		});
+	}, []);
+
+	useEffect(() => {
+		noteBrowseAddressLanded(searchParams.toString() ? `?${searchParams.toString()}` : "");
+	}, [searchParams]);
+
+	useEffect(() => {
 		setRecovering(false);
 		setDraftRecovery(false);
 	}, [searchParams, status, liveText]);
+
+	useEffect(() => {
+		if (wasPendingRef.current && !pending) {
+			const pendingSearch = readPendingBrowseSearch();
+			const landed = window.location.search;
+			if (pendingSearch !== null && pendingSearch.replace(/^\?/, "") !== landed.replace(/^\?/, "")) {
+				settleBrowseAddress();
+			}
+			setRecovering(false);
+			setNavTick((tick) => tick + 1);
+		}
+		wasPendingRef.current = pending;
+	}, [pending]);
 
 	useEffect(() => {
 		return () => {
@@ -62,40 +136,89 @@ export default function BrowseChrome({
 		};
 	}, []);
 
-	const startNavigation = useCallback((navigate: () => void) => {
-		startTransition(() => {
-			navigate();
-		});
-		setNavTick((tick) => tick + 1);
-	}, []);
+	useEffect(() => {
+		const onPopState = () => {
+			routeOriginRef.current = searchFromQuery(query);
+			awaitingAddressRef.current = !sameSearch(window.location.search, routeOriginRef.current)
+				? false
+				: true;
+			setRoutePending(true);
+		};
+		const onClick = (event: MouseEvent) => {
+			const target = event.target;
+			if (!(target instanceof Element)) return;
+			const anchor = target.closest("a");
+			if (!anchor) return;
+			const pages = anchor.closest('nav[aria-label="Recipe pages"]');
+			if (!pages) return;
+			routeOriginRef.current = window.location.search;
+			awaitingAddressRef.current = true;
+			setRoutePending(true);
+			scrollListRef.current = true;
+			const label = anchor.textContent?.trim();
+			if (label === "Previous" && query.page - 1 <= 1) {
+				requestCountFocus();
+				return;
+			}
+			if (label !== "Next") return;
+			const href = anchor.getAttribute("href") ?? "";
+			const destination = Number(new URL(href, window.location.origin).searchParams.get("page") || "1");
+			const total = Number(pages.getAttribute("data-total") || "0");
+			const pageSize = Number(pages.getAttribute("data-page-size") || "0");
+			if (total > 0 && pageSize > 0 && destination * pageSize >= total) requestCountFocus();
+		};
+		window.addEventListener("popstate", onPopState);
+		document.addEventListener("click", onClick);
+		return () => {
+			window.removeEventListener("popstate", onPopState);
+			document.removeEventListener("click", onClick);
+		};
+	}, [query, requestCountFocus]);
 
-	const applyQuery = (next: BrowseQuery, mode: "push" | "replace" = "push") => {
-		startNavigation(() => {
-			navigateBrowse(router, pathname, next, mode);
-		});
-	};
+	useEffect(() => {
+		const addressStillOnOrigin =
+			routePending &&
+			awaitingAddressRef.current &&
+			routeOriginRef.current !== null &&
+			sameSearch(window.location.search, routeOriginRef.current);
+		if (addressStillOnOrigin || listPending || pending) return;
+		awaitingAddressRef.current = false;
 
-	const retry = useCallback(() => {
-		statusRef.current?.focus();
-		setRecovering(true);
-		startTransition(() => {
-			router.refresh();
-		});
-	}, [router]);
-
-	const noteSearchDraft = useCallback((value: string) => {
-		if (status === "search-error" && value !== query.q) {
-			setDraftRecovery(true);
+		if (routePending) {
+			setRoutePending(false);
+			routeOriginRef.current = null;
 		}
-	}, [query.q, status]);
+
+		if (scrollListRef.current) {
+			scrollListRef.current = false;
+			const results = document.getElementById("browse-results");
+			if (results && typeof results.scrollIntoView === "function") {
+				results.scrollIntoView({ block: "start" });
+			}
+		}
+
+		if (!countFocusRef.current) return;
+		const active = document.activeElement;
+		const userMovedFocus =
+			active instanceof HTMLElement &&
+			active !== document.body &&
+			active !== focusOriginRef.current &&
+			active !== statusRef.current;
+		countFocusRef.current = false;
+		if (!userMovedFocus) statusRef.current?.focus();
+	}, [listPending, pending, query, routePending, liveText]);
 
 	const navValue = useMemo(
-		() => ({ startNavigation, retry, noteSearchDraft }),
-		[startNavigation, retry, noteSearchDraft],
+		() => ({ startNavigation, retry, requestCountFocus }),
+		[startNavigation, retry, requestCountFocus],
 	);
 
+	const applyQuery = (next: BrowseQuery, mode: "push" | "replace" = "push") => {
+		startNavigation(() => navigateBrowse(router, pathname, next, mode));
+	};
+
 	const holdingPrevious = (recovering || draftRecovery) && lastReadyRef.current !== null;
-	const showUpdating = pending || recovering || draftRecovery;
+	const showUpdating = pending || recovering || draftRecovery || routePending || listPending;
 	const visibleLiveText = holdingPrevious || draftRecovery ? "" : liveText;
 	const visibleChildren = holdingPrevious ? lastReadyRef.current : children;
 
@@ -105,9 +228,7 @@ export default function BrowseChrome({
 				<div id="search-bar" className="flex items-center justify-center">
 					<SearchBar
 						onDraftChange={(value) => {
-							if (status === "search-error" && value !== query.q) {
-								setDraftRecovery(true);
-							}
+							setDraftRecovery(status === "search-error" && value.trim() !== query.q);
 						}}
 					/>
 				</div>
@@ -116,12 +237,13 @@ export default function BrowseChrome({
 					<BrowseControls
 						query={displayQuery}
 						onChange={(next) => applyQuery(next, "push")}
-						onClearFilters={() =>
+						onClearFilters={() => {
+							requestCountFocus();
 							applyQuery(
 								{ ...displayQuery, time: null, kcal: null, fav: false, page: 1 },
 								"push",
-							)
-						}
+							);
+						}}
 					/>
 				)}
 
@@ -141,7 +263,7 @@ export default function BrowseChrome({
 					{visibleLiveText}
 				</p>
 
-				{visibleChildren}
+				<div id="browse-results">{visibleChildren}</div>
 			</div>
 		</BrowseNavContext.Provider>
 	);

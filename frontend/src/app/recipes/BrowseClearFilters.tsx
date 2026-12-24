@@ -17,6 +17,7 @@ export default function BrowseClearFilters({ query }: { query: BrowseQuery }) {
 			onClick={() => {
 				const next = { ...query, time: null, kcal: null, fav: false, page: 1 };
 				const go = () => navigateBrowse(router, pathname, next, "push");
+				nav?.requestCountFocus();
 				if (nav) nav.startNavigation(go);
 				else go();
 			}}

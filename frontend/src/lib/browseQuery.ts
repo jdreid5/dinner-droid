@@ -1,5 +1,3 @@
-export const BROWSE_PAGE_SIZE = 24;
-
 export const BROWSE_TIME_LIMITS = [20, 30, 45] as const;
 export const BROWSE_KCAL_LIMITS = [500, 650, 800] as const;
 export const BROWSE_SORTS = ["newest", "quickest", "calories", "protein", "relevance"] as const;

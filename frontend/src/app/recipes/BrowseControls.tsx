@@ -16,7 +16,7 @@ type BrowseControlsProps = {
 	onClearFilters: () => void;
 };
 
-const selectClass = "min-h-11";
+const selectClass = "min-h-11 !px-2 !pr-6";
 
 export default function BrowseControls({ query, onChange, onClearFilters }: BrowseControlsProps) {
 	const searching = query.q.length > 0;
@@ -24,7 +24,7 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 
 	return (
 		<div className="space-y-3">
-			<div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:items-end">
+			<div className="grid grid-cols-1 gap-3 min-[360px]:grid-cols-2 md:grid-cols-4 md:items-end">
 				<label className="flex min-w-0 flex-col gap-1 text-sm text-muted">
 					Cook time
 					<Select
@@ -43,7 +43,7 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 						<option value="">Any</option>
 						{BROWSE_TIME_LIMITS.map((limit) => (
 							<option key={limit} value={limit}>
-								Up to {limit} minutes
+								Up to {limit} min
 							</option>
 						))}
 					</Select>
@@ -91,8 +91,8 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 						{searching && <option value="relevance">Best match</option>}
 						<option value="newest">Newest</option>
 						<option value="quickest">Quickest</option>
-						<option value="calories">Lowest calories</option>
-						<option value="protein">Highest protein</option>
+						<option value="calories">Lowest kcal</option>
+						<option value="protein">Most protein</option>
 					</Select>
 				</label>
 				<div className="flex min-w-0 flex-col gap-1 text-sm text-muted">
@@ -120,7 +120,9 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 					<button
 						type="button"
 						className="inline-flex min-h-11 items-center justify-center rounded-md px-3 py-2 text-sm font-medium text-accent hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
-						onClick={onClearFilters}
+						onClick={() => {
+							onClearFilters();
+						}}
 					>
 						Clear filters
 					</button>
