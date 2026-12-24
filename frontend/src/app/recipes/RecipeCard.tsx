@@ -7,7 +7,24 @@ import AddToPlanButton from "@/app/components/AddToPlanButton";
 import { Badge } from "@/app/components/ui";
 import RecipePhoto from "@/app/components/RecipePhoto";
 
-export default function RecipeCard({ recipe }: { recipe: Recipe }) {
+type RecipeCardProps = {
+	recipe: Recipe;
+	/** Browse cards can show calories, and protein while sorting by it. */
+	showBrowseNutrition?: boolean;
+	showProtein?: boolean;
+};
+
+export default function RecipeCard({
+	recipe,
+	showBrowseNutrition = false,
+	showProtein = false,
+}: RecipeCardProps) {
+	const showCalories = showBrowseNutrition && recipe.calories != null;
+	const protein =
+		showBrowseNutrition && showProtein && recipe.protein != null
+			? Math.round(recipe.protein)
+			: null;
+
 	return (
 		<li className="group flex flex-col">
 			<Link
@@ -25,9 +42,11 @@ export default function RecipeCard({ recipe }: { recipe: Recipe }) {
 				<h2 className="mt-3 line-clamp-2 font-serif text-base font-semibold leading-snug text-ink sm:text-lg">
 					{recipe.title}
 				</h2>
-				{recipe.cookMinutes != null && (
-					<div className="mt-2">
-						<Badge>{recipe.cookMinutes} min</Badge>
+				{(recipe.cookMinutes != null || showCalories || protein != null) && (
+					<div className="mt-2 flex flex-wrap gap-2">
+						{recipe.cookMinutes != null && <Badge>{recipe.cookMinutes} min</Badge>}
+						{showCalories && <Badge>{recipe.calories} kcal</Badge>}
+						{protein != null && <Badge>{protein} g protein</Badge>}
 					</div>
 				)}
 			</Link>

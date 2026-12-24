@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import SearchBar from "./SearchBar";
+import { resetBrowseNavigationForTests } from "@/lib/browseNavigation";
 
 const navigation = vi.hoisted(() => {
 	const push = vi.fn();
@@ -30,10 +31,15 @@ function typeQuery(value: string) {
 	fireEvent.change(searchBox(), { target: { value } });
 }
 
+function showParams(params: URLSearchParams) {
+	navigation.params = params;
+	const query = params.toString();
+	window.history.replaceState({}, "", query ? `/recipes?${query}` : "/recipes");
+	resetBrowseNavigationForTests();
+}
+
 function showQuery(query: string) {
-	navigation.params = query
-		? new URLSearchParams({ q: query })
-		: new URLSearchParams();
+	showParams(query ? new URLSearchParams({ q: query }) : new URLSearchParams());
 }
 
 describe("SearchBar", () => {
@@ -42,13 +48,14 @@ describe("SearchBar", () => {
 		navigation.replace.mockReset();
 		navigation.back.mockReset();
 		navigation.pathname = "/recipes";
-		navigation.params = new URLSearchParams();
+		showParams(new URLSearchParams());
 		vi.useFakeTimers();
 	});
 
 	afterEach(() => {
 		cleanup();
 		vi.useRealTimers();
+		resetBrowseNavigationForTests();
 	});
 
 	it("does not navigate when the field already matches the URL", async () => {
@@ -63,8 +70,8 @@ describe("SearchBar", () => {
 		expect(navigation.back).not.toHaveBeenCalled();
 	});
 
-	it("pushes the first query after a short pause and keeps other params", async () => {
-		navigation.params = new URLSearchParams("aisle=bakery");
+	it("pushes the first query after a short pause and keeps browse filters", async () => {
+		showParams(new URLSearchParams("time=30"));
 		render(<SearchBar />);
 
 		typeQuery("fish pie");
@@ -74,7 +81,7 @@ describe("SearchBar", () => {
 		await vi.advanceTimersByTimeAsync(1);
 
 		expect(navigation.push).toHaveBeenCalledExactlyOnceWith(
-			"/recipes?aisle=bakery&q=fish+pie",
+			"/recipes?q=fish+pie&time=30",
 			{ scroll: false },
 		);
 		expect(navigation.replace).not.toHaveBeenCalled();
@@ -169,16 +176,37 @@ describe("SearchBar", () => {
 		expect(navigation.back).not.toHaveBeenCalled();
 	});
 
-	it("keeps unrelated params when a shared query is cleared", async () => {
-		navigation.params = new URLSearchParams("q=soup&aisle=bakery");
+	it("keeps filters when a shared query is cleared", async () => {
+		showParams(new URLSearchParams("q=soup&time=30"));
 		render(<SearchBar />);
 
 		typeQuery("");
 		await vi.advanceTimersByTimeAsync(300);
 
-		expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/recipes?aisle=bakery", {
+		expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/recipes?time=30", {
 			scroll: false,
 		});
 		expect(navigation.back).not.toHaveBeenCalled();
+	});
+
+	it("does not go back when a later filter change means the previous entry is a different address", async () => {
+		const view = render(<SearchBar />);
+
+		typeQuery("soup");
+		await vi.advanceTimersByTimeAsync(300);
+		showQuery("soup");
+		view.rerender(<SearchBar />);
+
+		showParams(new URLSearchParams("q=soup&time=30"));
+		view.rerender(<SearchBar />);
+		navigation.push.mockClear();
+
+		typeQuery("");
+		await vi.advanceTimersByTimeAsync(300);
+
+		expect(navigation.back).not.toHaveBeenCalled();
+		expect(navigation.replace).toHaveBeenCalledExactlyOnceWith("/recipes?time=30", {
+			scroll: false,
+		});
 	});
 });

@@ -47,6 +47,8 @@ import {
 	type UserPhotoFileRef,
 } from "./lib/deleteUserPhotos";
 import { searchRecipes } from "./search/searchRecipes";
+import { browseRecipes, type SearchVisibleRecipeIdsFn } from "./lib/browseRecipes";
+import { SearchUnavailableError } from "./search/searchVisibleRecipeIds";
 import { createImportRouter } from "./import";
 import { isValidRetailerSlug, type RetailerSlug } from "./lib/retailerUrlBuilder";
 import { parseRetailerProductUrl, validateOptionalLabel } from "./lib/retailerProductUrl";
@@ -202,6 +204,7 @@ export type CreateAppOptions = {
 	prisma?: PrismaClient;
 	env?: NodeJS.ProcessEnv;
 	searchRecipesFn?: typeof searchRecipes;
+	browseSearchFn?: SearchVisibleRecipeIdsFn;
 	frontendOrigin?: string;
 	trustProxy?: number | false;
 	proxySharedSecret?: string | null;
@@ -1029,6 +1032,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	const prisma = options.prisma ?? createPrismaClient();
 	const search = options.searchRecipesFn ?? searchRecipes;
+	const browseSearch = options.browseSearchFn ?? undefined;
 	const app = express();
 	const builtinRecipeAllowlist = readBuiltinRecipeAllowlist(env);
 	warnIfBuiltinRecipeAllowlistClosed(builtinRecipeAllowlist);
@@ -1229,6 +1233,32 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			return res.json(results);
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/searched-recipes", true);
+		}
+	});
+
+	app.get("/api/browse-recipes", optionalAuth, async (req: Request, res: Response) => {
+		res.setHeader("Cache-Control", "private, no-store");
+		try {
+			const result = await browseRecipes(
+				prisma,
+				recipeViewer(req),
+				builtinRecipeAllowlist,
+				{
+					q: req.query.q,
+					time: req.query.time,
+					kcal: req.query.kcal,
+					fav: req.query.fav,
+					sort: req.query.sort,
+					page: req.query.page,
+				},
+				browseSearch,
+			);
+			return res.json(result);
+		} catch (err: unknown) {
+			if (err instanceof SearchUnavailableError) {
+				return res.status(503).json({ error: "Search is unavailable" });
+			}
+			return sendServerError(res, err, "GET /api/browse-recipes", true);
 		}
 	});
 

@@ -3,23 +3,15 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/app/components/ui";
+import { browseHref, defaultBrowseSort } from "@/lib/browseQuery";
+import {
+	markBrowseSearchSynced,
+	navigateBrowse,
+	readBrowseQuery,
+	readBrowseSearch,
+} from "@/lib/browseNavigation";
 
 const SEARCH_DEBOUNCE_MS = 300;
-
-function recipeSearchHref(
-	pathname: string,
-	current: { toString(): string },
-	term: string,
-): string {
-	const params = new URLSearchParams(current.toString());
-	if (term) {
-		params.set("q", term);
-	} else {
-		params.delete("q");
-	}
-	const query = params.toString();
-	return query ? `${pathname}?${query}` : pathname;
-}
 
 export default function SearchBar() {
 	const router = useRouter();
@@ -29,22 +21,18 @@ export default function SearchBar() {
 
 	const [searchTerm, setSearchTerm] = useState(urlQuery);
 	const [seenUrlQuery, setSeenUrlQuery] = useState(urlQuery);
-	// Query this bar last asked the router to show. Read on the render that
-	// observes the matching URL so a late update does not wipe newer keystrokes.
 	const pendingQuery = useRef<string | null>(null);
-	// True after this visit pushed the first query, so clearing it can pop
-	// that history entry instead of leaving a second copy of the bare path.
-	const returnToUnfiltered = useRef(false);
+	const searchReturnHref = useRef<string | null>(null);
 
 	if (urlQuery !== seenUrlQuery) {
 		const landed =
 			pendingQuery.current !== null && urlQuery === pendingQuery.current;
 		if (!landed) {
 			setSearchTerm(urlQuery);
-			returnToUnfiltered.current = false;
+			searchReturnHref.current = null;
 		}
 		if (urlQuery === "") {
-			returnToUnfiltered.current = false;
+			searchReturnHref.current = null;
 		}
 		setSeenUrlQuery(urlQuery);
 	}
@@ -54,26 +42,50 @@ export default function SearchBar() {
 	};
 
 	useEffect(() => {
+		markBrowseSearchSynced(searchParams.toString() ? `?${searchParams.toString()}` : "");
+	}, [searchParams]);
+
+	useEffect(() => {
 		if (searchTerm === urlQuery) return;
 
 		const timeout = setTimeout(() => {
-			const href = recipeSearchHref(pathname, searchParams, searchTerm);
+			const latest = readBrowseQuery();
+			const params = new URLSearchParams(readBrowseSearch().replace(/^\?/, ""));
+			let sort = latest.sort;
+			if (searchTerm === "") {
+				if (sort === "relevance") sort = defaultBrowseSort("");
+			} else if (latest.q === "" && !params.has("sort")) {
+				sort = defaultBrowseSort(searchTerm);
+			}
+
+			const next = {
+				...latest,
+				q: searchTerm,
+				page: 1,
+				sort,
+			};
+
 			pendingQuery.current = searchTerm;
 
-			// The first query gets its own history entry so Back returns to the
-			// unfiltered list. Further edits replace that entry.
-			if (urlQuery === "" && searchTerm !== "") {
-				returnToUnfiltered.current = true;
-				router.push(href, { scroll: false });
+			if (latest.q === "" && searchTerm !== "") {
+				searchReturnHref.current = browseHref(pathname, { ...latest, q: "", page: 1 });
+				navigateBrowse(router, pathname, next, "push");
 				return;
 			}
 
-			if (searchTerm === "" && returnToUnfiltered.current && href === pathname) {
-				router.back();
+			if (searchTerm === "") {
+				const target = browseHref(pathname, next);
+				if (searchReturnHref.current !== null && searchReturnHref.current === target) {
+					searchReturnHref.current = null;
+					router.back();
+					return;
+				}
+				searchReturnHref.current = null;
+				navigateBrowse(router, pathname, next, "replace");
 				return;
 			}
 
-			router.replace(href, { scroll: false });
+			navigateBrowse(router, pathname, next, "replace");
 		}, SEARCH_DEBOUNCE_MS);
 
 		return () => clearTimeout(timeout);
@@ -104,7 +116,7 @@ export default function SearchBar() {
 				onChange={handleOnChange}
 				placeholder="Search recipes"
 				aria-label="Search recipes"
-				className="rounded-full pl-11"
+				className="min-h-11 rounded-full pl-11"
 			/>
 		</div>
 	);

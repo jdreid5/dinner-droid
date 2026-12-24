@@ -1,4 +1,6 @@
 import type { Recipe, Plan, PlanItemSummary, PlanExtra, ShoppingListItem, User, FavouriteRecipe, ProductChoice, RecipeWriteBody } from "@/app/types/recipe";
+import type { BrowseQuery, BrowseRecipesResult } from "@/lib/browseQuery";
+import { browseApiSearch } from "@/lib/browseQuery";
 import type { RecipeImportDraft } from "@/lib/recipeImport";
 import type { RetailerSlug } from "@/lib/retailer";
 
@@ -139,6 +141,38 @@ export async function getSearchedRecipes(query: string): Promise<Recipe[]> {
 	});
 	if (!res.ok) {
 		throw new Error(`Failed to fetch searched recipes: ${res.statusText}`);
+	}
+	return res.json();
+}
+
+export class BrowseEndpointMissingError extends Error {
+	constructor() {
+		super("Browse endpoint missing");
+		this.name = "BrowseEndpointMissingError";
+	}
+}
+
+export class BrowseSearchUnavailableError extends Error {
+	constructor() {
+		super("Search isn't working right now");
+		this.name = "BrowseSearchUnavailableError";
+	}
+}
+
+export async function getBrowseRecipes(query: BrowseQuery): Promise<BrowseRecipesResult> {
+	const search = browseApiSearch(query);
+	const res = await fetch(`${getApiBase()}/api/browse-recipes${search ? `?${search}` : ""}`, {
+		cache: "no-store",
+		headers: { ...(await authHeaders()) },
+	});
+	if (res.status === 404) {
+		throw new BrowseEndpointMissingError();
+	}
+	if (res.status === 503) {
+		throw new BrowseSearchUnavailableError();
+	}
+	if (!res.ok) {
+		throw new Error(`Failed to fetch recipes: ${res.statusText}`);
 	}
 	return res.json();
 }
