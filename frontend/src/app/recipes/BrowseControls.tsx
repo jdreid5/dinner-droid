@@ -24,7 +24,7 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 
 	return (
 		<div className="space-y-3">
-			<div className="grid grid-cols-2 gap-3 md:flex md:flex-wrap md:items-end">
+			<div className="grid grid-cols-2 gap-3 md:grid-cols-4 md:items-end">
 				<label className="flex min-w-0 flex-col gap-1 text-sm text-muted">
 					Cook time
 					<Select
@@ -99,7 +99,7 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 					<span id="favourites-only-label">Favourites</span>
 					<button
 						type="button"
-						aria-labelledby="favourites-only-label"
+						aria-label="Favourites only"
 						aria-pressed={query.fav}
 						className={`inline-flex min-h-11 items-center justify-center rounded-md border px-3 py-2 text-sm font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent focus-visible:ring-offset-2 focus-visible:ring-offset-background ${
 							query.fav

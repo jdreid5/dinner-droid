@@ -390,7 +390,7 @@ describe("GET /api/browse-recipes", () => {
 			data: { title: "Brand new owner recipe", ownerId, cookMinutes: 15, calories: 410 },
 		});
 		const otherAfter = await request(app).get("/api/browse-recipes").set("Cookie", otherCookie);
-		expect(otherAfter.body.total).toBe(other.body.total === 121 ? 121 : otherAfter.body.total);
+		expect(otherAfter.body.total).toBe(other.body.total);
 		expect(JSON.stringify(otherAfter.body)).not.toContain("Brand new owner recipe");
 	});
 

@@ -86,11 +86,26 @@ describe("BrowseClient", () => {
 	it("asks visitors to sign in and hides browse controls", async () => {
 		auth.user = null;
 		navigation.params = new URLSearchParams("time=30&q=soup");
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [],
+			total: 0,
+			missingCount: 0,
+			page: 1,
+			pageSize: 24,
+		});
 		render(<BrowseClient />);
-		expect(screen.getByText("Sign in to see your recipes")).toBeInTheDocument();
+		expect(await screen.findByText("Sign in to see your recipes")).toBeInTheDocument();
 		expect(screen.getByRole("link", { name: "Sign in" })).toHaveAttribute("href", "/login?next=%2Frecipes");
 		expect(screen.queryByLabelText("Cook time")).not.toBeInTheDocument();
-		expect(getBrowseRecipes).not.toHaveBeenCalled();
+	});
+
+	it("shows a retryable error when a visitor cannot reach the backend", async () => {
+		auth.user = null;
+		vi.mocked(getBrowseRecipes).mockRejectedValue(new Error("offline"));
+		render(<BrowseClient />);
+		expect(await screen.findByText("Couldn't load recipes")).toBeInTheDocument();
+		expect(screen.getByRole("button", { name: "Try again" })).toBeInTheDocument();
+		expect(screen.queryByText("Sign in to see your recipes")).not.toBeInTheDocument();
 	});
 
 	it("shows the count, calories, and pages from the browse endpoint", async () => {

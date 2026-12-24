@@ -80,6 +80,7 @@ export default function BrowseClient() {
 
 	const [loadState, setLoadState] = useState<LoadState>({ status: "idle" });
 	const [updating, setUpdating] = useState(false);
+	const [visitorStatus, setVisitorStatus] = useState<"checking" | "signed-out" | "error">("checking");
 	const requestIdRef = useRef(0);
 	const lastResultRef = useRef<BrowseRecipesResult | null>(null);
 	const fallbackRef = useRef(false);
@@ -179,8 +180,44 @@ export default function BrowseClient() {
 		void load(query);
 	}, [authLoading, user, query, load]);
 
-	if (authLoading) {
+	useEffect(() => {
+		if (authLoading || user) return;
+		let cancelled = false;
+		setVisitorStatus("checking");
+		getBrowseRecipes(query)
+			.then(() => {
+				if (!cancelled) setVisitorStatus("signed-out");
+			})
+			.catch((error: unknown) => {
+				if (cancelled) return;
+				if (error instanceof BrowseEndpointMissingError) {
+					setVisitorStatus("signed-out");
+					return;
+				}
+				setVisitorStatus("error");
+			});
+		return () => {
+			cancelled = true;
+		};
+	}, [authLoading, user, query]);
+
+	if (authLoading || (!user && visitorStatus === "checking")) {
 		return <p className="text-center text-sm text-muted">Loading recipes…</p>;
+	}
+
+	if (!user && visitorStatus === "error") {
+		return (
+			<div className="mx-auto max-w-md py-16 text-center">
+				<p className="font-serif text-xl text-ink">Couldn't load recipes</p>
+				<button
+					type="button"
+					className="mt-6 inline-flex min-h-11 items-center justify-center rounded-md bg-accent px-4 py-2 text-sm font-medium text-white"
+					onClick={() => window.location.reload()}
+				>
+					Try again
+				</button>
+			</div>
+		);
 	}
 
 	if (!user) {
