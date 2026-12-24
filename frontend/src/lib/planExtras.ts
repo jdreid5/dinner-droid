@@ -1,4 +1,5 @@
 import type { PlanExtra, ShoppingListItem } from "@/app/types/recipe";
+import { ApiError } from "@/lib/api";
 
 export const MAX_PLAN_EXTRAS = 50;
 export const MAX_EXTRA_NAME_LENGTH = 80;
@@ -9,6 +10,7 @@ export const EXTRA_NAME_TOO_LONG_ERROR = "Name must be 80 characters or fewer.";
 export const EXTRA_AMOUNT_TOO_LONG_ERROR = "Amount must be 40 characters or fewer.";
 export const EXTRA_LIMIT_ERROR = "A plan can have at most 50 extras.";
 export const EXTRA_DUPLICATE_ERROR = "That extra is already on the list.";
+export const EXTRA_NOT_FOUND_ERROR = "Extra not found";
 
 export const EXTRA_KEY_PREFIX = "extra:";
 
@@ -92,4 +94,20 @@ export function formatExtraCopyLine(extra: PlanExtra): string {
 export function formatExtraAmount(item: Pick<ShoppingListItem, "qtyText">): string | null {
 	const amount = item.qtyText?.trim();
 	return amount ? amount : null;
+}
+
+/** True only when this backend says the extra itself is gone. */
+export function isMissingPlanExtraError(error: unknown): boolean {
+	if (!(error instanceof ApiError) || error.status !== 404) return false;
+	try {
+		const parsed: unknown = JSON.parse(error.body);
+		return Boolean(
+			parsed &&
+				typeof parsed === "object" &&
+				"error" in parsed &&
+				(parsed as { error?: unknown }).error === EXTRA_NOT_FOUND_ERROR,
+		);
+	} catch {
+		return false;
+	}
 }

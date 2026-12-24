@@ -3,6 +3,7 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import ShoppingList from "./ShoppingList";
 import * as api from "@/lib/api";
+import { ApiError } from "@/lib/api";
 import {
 	guidedProgressStorageKey,
 	parseGuidedProgress,
@@ -419,5 +420,360 @@ describe("shopping list extras", () => {
 		await waitFor(() => expect(api.addPlanExtra).toHaveBeenCalled());
 		expect(screen.getByRole("heading", { name: /^milk/i })).toBeInTheDocument();
 		expect(screen.queryByText("Extra")).not.toBeInTheDocument();
+	});
+
+	it("reconciles ticks against the latest amounts when an add finishes after a portions change", async () => {
+		const user = userEvent.setup();
+		let resolveAdd: ((value: { extra: PlanExtra }) => void) | undefined;
+		vi.mocked(api.getShoppingList).mockImplementation(async (_planId, portions = 2) => ({
+			items: [
+				{ ingredientId: 201, name: "milk", qty: 100 * portions, unit: "ml", isPantry: false },
+				{ ingredientId: 202, name: "onions", qty: portions, unit: null, isPantry: false },
+				...(portions > 2
+					? [{ ingredientId: 204, name: "peppers", qty: 1, unit: null, isPantry: false }]
+					: []),
+			],
+			extras: [],
+		}));
+		vi.mocked(api.addPlanExtra).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveAdd = resolve;
+				}),
+		);
+		render(<ShoppingList planId={21} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(checkboxFor(/2 onions/i));
+		expect(checkboxFor(/2 onions/i)).toBeChecked();
+
+		await user.type(screen.getByLabelText("Item name"), "Coffee");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(resolveAdd).toBeDefined());
+
+		await user.click(screen.getByRole("button", { name: /Increase portions/i }));
+		await screen.findByText(/3 onions/i);
+		expect(screen.getByText("Needs another look")).toBeInTheDocument();
+		expect(checkboxFor(/3 onions/i)).not.toBeChecked();
+		await user.click(checkboxFor(/1 peppers/i));
+		expect(checkboxFor(/1 peppers/i)).toBeChecked();
+
+		resolveAdd?.({ extra: { id: 41, name: "Coffee", qtyText: null } });
+		expect(await screen.findByText("Coffee")).toBeInTheDocument();
+		expect(checkboxFor(/3 onions/i)).not.toBeChecked();
+		expect(screen.getByText("Needs another look")).toBeInTheDocument();
+		expect(checkboxFor(/1 peppers/i)).toBeChecked();
+		expect(parseGuidedProgress(window.localStorage.getItem(guidedProgressStorageKey(21)) ?? "").done).toContain(
+			"peppers|",
+		);
+	});
+
+	it("keeps a restored tick when a remove finishes after the amount drops back", async () => {
+		const user = userEvent.setup();
+		let resolveRemove: ((value: { ok: boolean; id: number }) => void) | undefined;
+		vi.mocked(api.getShoppingList).mockImplementation(async (_planId, portions = 2) => ({
+			items: [
+				{ ingredientId: 202, name: "onions", qty: portions, unit: null, isPantry: false },
+			],
+			extras: [bagsExtra],
+		}));
+		vi.mocked(api.removePlanExtra).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveRemove = resolve;
+				}),
+		);
+		render(<ShoppingList planId={22} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(checkboxFor(/2 onions/i));
+		await user.click(screen.getByRole("button", { name: /Increase portions/i }));
+		await screen.findByText(/3 onions/i);
+		expect(screen.getByText("Needs another look")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		await waitFor(() => expect(resolveRemove).toBeDefined());
+		await user.click(screen.getByRole("button", { name: /Decrease portions/i }));
+		await screen.findByText(/2 onions/i);
+		expect(checkboxFor(/2 onions/i)).toBeChecked();
+		expect(screen.queryByText("Needs another look")).not.toBeInTheDocument();
+
+		resolveRemove?.({ ok: true, id: 12 });
+		await waitFor(() => {
+			expect(screen.queryByText("Bin bags")).not.toBeInTheDocument();
+		});
+		expect(checkboxFor(/2 onions/i)).toBeChecked();
+		expect(screen.queryByText("Needs another look")).not.toBeInTheDocument();
+	});
+
+	it("keeps the guided item on screen when an earlier extra is added before the first Done", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ ingredientId: 301, name: "chicken breast", qty: 500, unit: "g", isPantry: false }],
+			extras: [],
+		});
+		vi.mocked(api.addPlanExtra).mockResolvedValue({ extra: { id: 51, name: "Bananas", qtyText: null } });
+		render(<ShoppingList planId={23} />);
+		await screen.findByText(/chicken breast/i);
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+
+		await user.type(screen.getByLabelText("Item name"), "Bananas");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(api.addPlanExtra).toHaveBeenCalled());
+		expect(screen.getByRole("heading", { name: /chicken breast/i })).toBeInTheDocument();
+		expect(screen.queryByRole("heading", { name: /Bananas/i })).not.toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Done chicken breast" }));
+		expect(screen.getByRole("heading", { name: /Bananas/i })).toBeInTheDocument();
+	});
+
+	it("returns to Finished after adding and removing an extra when something was skipped", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [
+				{ ingredientId: 202, name: "onions", qty: 2, unit: null, isPantry: false },
+				{ ingredientId: 201, name: "milk", qty: 200, unit: "ml", isPantry: false },
+			],
+			extras: [],
+		});
+		vi.mocked(api.addPlanExtra).mockResolvedValue({ extra: bagsExtra });
+		vi.mocked(api.removePlanExtra).mockResolvedValue({ ok: true, id: 12 });
+		render(<ShoppingList planId={24} />);
+		await screen.findByText(/200 ml milk/i);
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await user.click(screen.getByRole("button", { name: "Skip onions" }));
+		await user.click(screen.getByRole("button", { name: "Done milk" }));
+		await user.click(screen.getByRole("button", { name: "Skip onions" }));
+		expect(screen.getByRole("heading", { name: /Finished/i })).toBeInTheDocument();
+
+		await user.type(screen.getByLabelText("Item name"), "Bin bags");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("heading", { name: /Bin bags/i })).toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		expect(await screen.findByRole("heading", { name: /Finished/i })).toBeInTheDocument();
+		expect(screen.getByText(/1 skipped/i)).toBeInTheDocument();
+	});
+
+	it("treats Extra not found as removed and leaves other 404s on the list", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: recipeItems,
+			extras: [milkExtra, bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra)
+			.mockRejectedValueOnce(
+				new ApiError(
+					"This feature isn't available right now. Please try again later.",
+					404,
+					"Not Found",
+					JSON.stringify({ error: "Extra not found" }),
+				),
+			)
+			.mockRejectedValueOnce(
+				new ApiError(
+					"This feature isn't available right now. Please try again later.",
+					404,
+					"Not Found",
+					JSON.stringify({ error: "Plan not found" }),
+				),
+			);
+		render(<ShoppingList planId={25} />);
+		await screen.findByText("2 pints Milk");
+
+		await user.click(screen.getByRole("button", { name: "Remove Milk" }));
+		await waitFor(() => {
+			expect(screen.queryByText("2 pints Milk")).not.toBeInTheDocument();
+		});
+		expect(screen.getByText("Bin bags")).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("This feature isn't available right now");
+		expect(screen.getByText("Bin bags")).toBeInTheDocument();
+	});
+
+	it("shows a failed removal beside the item and keeps focus there", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: recipeItems,
+			extras: [milkExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockRejectedValue(new Error("Could not remove that extra."));
+		render(<ShoppingList planId={26} />);
+		await screen.findByText("2 pints Milk");
+
+		const remove = screen.getByRole("button", { name: "Remove Milk" });
+		await user.click(remove);
+		const alert = await screen.findByRole("alert");
+		expect(alert).toHaveTextContent("Could not remove that extra.");
+		expect(alert.closest("li")?.textContent).toContain("2 pints Milk");
+		expect(screen.getByRole("status")).toHaveTextContent("Could not remove that extra.");
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: "Remove Milk" })).toHaveFocus();
+		});
+		expect(screen.getByLabelText("Item name")).not.toHaveFocus();
+	});
+
+	it("moves guided focus to the next item after removing the extra on screen", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ ingredientId: 202, name: "onions", qty: 2, unit: null, isPantry: false }],
+			extras: [bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockResolvedValue({ ok: true, id: 12 });
+		render(<ShoppingList planId={27} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await user.click(screen.getByRole("button", { name: "Done onions" }));
+		expect(screen.getByRole("heading", { name: /Bin bags/i })).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		const finished = await screen.findByRole("heading", { name: /Finished/i });
+		expect(finished).toHaveFocus();
+		expect(screen.getByLabelText("Item name")).not.toHaveFocus();
+	});
+
+	it("keeps text typed while an add is saving", async () => {
+		const user = userEvent.setup();
+		let resolveAdd: ((value: { extra: PlanExtra }) => void) | undefined;
+		vi.mocked(api.addPlanExtra).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveAdd = resolve;
+				}),
+		);
+		render(<ShoppingList planId={28} />);
+		await screen.findByLabelText("Item name");
+		await user.type(screen.getByLabelText("Item name"), "Coffee");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(resolveAdd).toBeDefined());
+		await user.clear(screen.getByLabelText("Item name"));
+		await user.type(screen.getByLabelText("Item name"), "Tea");
+		await user.type(screen.getByLabelText("Amount (optional)"), "1 box");
+		resolveAdd?.({ extra: { id: 61, name: "Coffee", qtyText: null } });
+		expect(await screen.findByText("Coffee")).toBeInTheDocument();
+		expect(screen.getByLabelText("Item name")).toHaveValue("Tea");
+		expect(screen.getByLabelText("Amount (optional)")).toHaveValue("1 box");
+	});
+
+	it("shows the validation message for a pasted name or amount that is too long", async () => {
+		const user = userEvent.setup();
+		render(<ShoppingList planId={29} />);
+		await screen.findByLabelText("Item name");
+		await user.click(screen.getByLabelText("Item name"));
+		await user.paste("n".repeat(81));
+		expect(screen.getByLabelText("Item name")).toHaveValue("n".repeat(81));
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Name must be 80 characters or fewer.");
+
+		await user.clear(screen.getByLabelText("Item name"));
+		await user.type(screen.getByLabelText("Item name"), "Coffee");
+		await user.click(screen.getByLabelText("Amount (optional)"));
+		await user.paste("a".repeat(41));
+		expect(screen.getByLabelText("Amount (optional)")).toHaveValue("a".repeat(41));
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Amount must be 40 characters or fewer.");
+		expect(api.addPlanExtra).not.toHaveBeenCalled();
+	});
+
+	it("lets a second extra be removed while another removal is still running", async () => {
+		const user = userEvent.setup();
+		const resolvers = new Map<number, (value: { ok: boolean; id: number }) => void>();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: recipeItems,
+			extras: [milkExtra, bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockImplementation(
+			(_planId, extraId) =>
+				new Promise((resolve) => {
+					resolvers.set(extraId, resolve);
+				}),
+		);
+		render(<ShoppingList planId={30} />);
+		await screen.findByText("2 pints Milk");
+
+		await user.click(screen.getByRole("button", { name: "Remove Milk" }));
+		expect(screen.getByRole("button", { name: "Remove Milk" })).toBeDisabled();
+		expect(screen.getByRole("button", { name: "Remove Bin bags" })).toBeEnabled();
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		await waitFor(() => expect(resolvers.size).toBe(2));
+
+		resolvers.get(11)?.({ ok: true, id: 11 });
+		resolvers.get(12)?.({ ok: true, id: 12 });
+		await waitFor(() => {
+			expect(screen.queryByText("2 pints Milk")).not.toBeInTheDocument();
+			expect(screen.queryByText("Bin bags")).not.toBeInTheDocument();
+		});
+	});
+
+	it("announces adds and removals, restores focus, and keeps recipe ticks", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.addPlanExtra).mockResolvedValue({ extra: bagsExtra });
+		vi.mocked(api.removePlanExtra).mockResolvedValue({ ok: true, id: 12 });
+		render(<ShoppingList planId={31} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(checkboxFor(/2 onions/i));
+
+		await user.type(screen.getByLabelText("Item name"), "Bin bags");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByText("Bin bags")).toBeInTheDocument();
+		expect(screen.getByRole("status")).toHaveTextContent("Added Bin bags to the shopping list.");
+		expect(screen.getByLabelText("Item name")).toHaveFocus();
+		expect(checkboxFor(/2 onions/i)).toBeChecked();
+		expect(
+			parseGuidedProgress(window.localStorage.getItem(guidedProgressStorageKey(31)) ?? "").lastSeenQty[
+				"extra:12"
+			],
+		).toBeNull();
+
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		await waitFor(() => {
+			expect(screen.queryByText("Bin bags")).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("status")).toHaveTextContent("Removed Bin bags from the shopping list.");
+		expect(screen.getByLabelText("Item name")).toHaveFocus();
+		expect(checkboxFor(/2 onions/i)).toBeChecked();
+		expect(
+			parseGuidedProgress(window.localStorage.getItem(guidedProgressStorageKey(31)) ?? "").done,
+		).not.toContain("extra:12");
+	});
+
+	it("shows the add rate-limit message and ignores a second add while the first is saving", async () => {
+		const user = userEvent.setup();
+		let resolveAdd: ((value: { extra: PlanExtra }) => void) | undefined;
+		vi.mocked(api.addPlanExtra)
+			.mockRejectedValueOnce(
+				new ApiError(
+					"Too many shopping list extras. Please try again later.",
+					429,
+					"Too Many Requests",
+					JSON.stringify({ error: "Too many shopping list extras. Please try again later." }),
+				),
+			)
+			.mockImplementationOnce(
+				() =>
+					new Promise((resolve) => {
+						resolveAdd = resolve;
+					}),
+			);
+		render(<ShoppingList planId={32} />);
+		await screen.findByLabelText("Item name");
+
+		await user.type(screen.getByLabelText("Item name"), "Coffee");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent(
+			"Too many shopping list extras. Please try again later.",
+		);
+		expect(screen.getByLabelText("Item name")).toHaveValue("Coffee");
+
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(resolveAdd).toBeDefined());
+		expect(screen.getByRole("button", { name: "Adding..." })).toBeDisabled();
+		await user.keyboard("{Enter}");
+		expect(api.addPlanExtra).toHaveBeenCalledTimes(2);
+
+		resolveAdd?.({ extra: { id: 71, name: "Coffee", qtyText: null } });
+		expect(await screen.findByText("Coffee")).toBeInTheDocument();
 	});
 });

@@ -6,8 +6,10 @@ import {
 	extrasFromResponse,
 	extraShoppingKey,
 	formatExtraCopyLine,
+	isMissingPlanExtraError,
 	validateExtraDraft,
 } from "./planExtras";
+import { ApiError } from "./api";
 import { shoppingItemKey } from "./shoppingListHelpers";
 
 describe("plan extras helpers", () => {
@@ -42,5 +44,23 @@ describe("plan extras helpers", () => {
 			qtyText: null,
 		}));
 		expect(validateExtraDraft("One more", "", fifty)).toEqual({ ok: false, error: EXTRA_LIMIT_ERROR });
+	});
+
+	it("treats only an Extra not found response as a missing extra", () => {
+		expect(
+			isMissingPlanExtraError(
+				new ApiError("gone", 404, "Not Found", JSON.stringify({ error: "Extra not found" })),
+			),
+		).toBe(true);
+		expect(
+			isMissingPlanExtraError(
+				new ApiError("gone", 404, "Not Found", JSON.stringify({ error: "Plan not found" })),
+			),
+		).toBe(false);
+		expect(
+			isMissingPlanExtraError(
+				new ApiError("gone", 404, "Not Found", "Cannot DELETE /api/plans/1/extras/2"),
+			),
+		).toBe(false);
 	});
 });

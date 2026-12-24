@@ -31,7 +31,9 @@ type GuidedShoppingProps = {
 	onCopy: () => void;
 	onShare: () => void;
 	onRemoveExtra?: (extraId: number) => void;
-	removingExtraId?: number | null;
+	removingExtraIds?: readonly number[];
+	removeError?: string | null;
+	focusNonce?: number;
 };
 
 function quantityLabel(item: KeyedShoppingItem): string | null {
@@ -56,9 +58,12 @@ export default function GuidedShopping({
 	onCopy,
 	onShare,
 	onRemoveExtra,
-	removingExtraId,
+	removingExtraIds = [],
+	removeError,
+	focusNonce = 0,
 }: GuidedShoppingProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
+	const removeButtonRef = useRef<HTMLButtonElement>(null);
 	const [focusGeneration, setFocusGeneration] = useState(0);
 	const screen = getGuidedScreen(items, progress);
 
@@ -66,6 +71,16 @@ export default function GuidedShopping({
 		if (focusGeneration === 0) return;
 		headingRef.current?.focus();
 	}, [focusGeneration]);
+
+	useEffect(() => {
+		if (focusNonce === 0) return;
+		headingRef.current?.focus({ preventScroll: true });
+	}, [focusNonce]);
+
+	useEffect(() => {
+		if (!removeError) return;
+		removeButtonRef.current?.focus({ preventScroll: true });
+	}, [removeError, removingExtraIds]);
 
 	const advance = (action: () => void) => {
 		action();
@@ -85,6 +100,7 @@ export default function GuidedShopping({
 		link?.pinned && choice ? choice.label?.trim() || choice.product.name?.trim() || null : null;
 	const amount = current ? quantityLabel(current) : null;
 	const needsReview = Boolean(current && current.extraId == null && reviewKeys?.has(current.key));
+	const extraRemoving = Boolean(current?.extraId != null && removingExtraIds.includes(current.extraId));
 
 	return (
 		<div className="mx-auto w-full max-w-md">
@@ -241,15 +257,22 @@ export default function GuidedShopping({
 						</Button>
 						{current.extraId != null && onRemoveExtra && (
 							<Button
+								ref={removeButtonRef}
 								variant="outline"
 								size="lg"
 								className="w-full"
 								onClick={() => onRemoveExtra(current.extraId!)}
-								disabled={removingExtraId === current.extraId}
+								disabled={extraRemoving}
+								aria-busy={extraRemoving}
 								aria-label={`Remove ${current.name}`}
 							>
-								{removingExtraId === current.extraId ? "Removing..." : "Remove"}
+								{extraRemoving ? "Removing..." : "Remove"}
 							</Button>
+						)}
+						{current.extraId != null && removeError && (
+							<p role="alert" className="text-sm text-red-600 dark:text-red-400">
+								{removeError}
+							</p>
 						)}
 					</div>
 				)}

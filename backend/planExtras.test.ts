@@ -350,6 +350,32 @@ describe("plan extras API (SQLite integration)", () => {
 		expect(await prisma.planExtraItem.count({ where: { planId: plan.id } })).toBe(50);
 	});
 
+	it("saves only one extra when two different names are added at once on a plan with 49 extras", async () => {
+		const plan = await createOwnedPlan();
+		for (let index = 0; index < 49; index += 1) {
+			const created = await request(app())
+				.post(`/api/plans/${plan.id}/extras`)
+				.set("Cookie", ownerCookie)
+				.send({ name: `Filler ${index + 1}` });
+			expect(created.status).toBe(201);
+		}
+
+		const [first, second] = await Promise.all([
+			request(app())
+				.post(`/api/plans/${plan.id}/extras`)
+				.set("Cookie", ownerCookie)
+				.send({ name: "Milk" }),
+			request(app())
+				.post(`/api/plans/${plan.id}/extras`)
+				.set("Cookie", ownerCookie)
+				.send({ name: "Bin bags" }),
+		]);
+		const statuses = [first.status, second.status].sort();
+		expect(statuses).toEqual([201, 400]);
+		expect([first.body.error, second.body.error]).toContain(EXTRA_LIMIT_ERROR);
+		expect(await prisma.planExtraItem.count({ where: { planId: plan.id } })).toBe(50);
+	});
+
 	it("creates one extra when the same name is added twice at once", async () => {
 		const plan = await createOwnedPlan();
 		const [first, second] = await Promise.all([
@@ -511,5 +537,39 @@ describe("plan extras API (SQLite integration)", () => {
 		expect((await request(app()).post(`/api/plans/${plan.id}/extras`).send({ name: "Milk" })).status).toBe(
 			401,
 		);
+	});
+
+	it("rate-limits extra writes", async () => {
+		const plan = await createOwnedPlan();
+		const limited = createApp({
+			prisma,
+			trustProxy: false,
+			env: TEST_ENV,
+			planExtraRateLimit: { max: 2 },
+			authRateLimit: { loginMax: 1000, signupMax: 1000 },
+		});
+		expect(
+			(
+				await request(limited)
+					.post(`/api/plans/${plan.id}/extras`)
+					.set("Cookie", ownerCookie)
+					.send({ name: "Milk" })
+			).status,
+		).toBe(201);
+		expect(
+			(
+				await request(limited)
+					.post(`/api/plans/${plan.id}/extras`)
+					.set("Cookie", ownerCookie)
+					.send({ name: "Bin bags" })
+			).status,
+		).toBe(201);
+		const blocked = await request(limited)
+			.post(`/api/plans/${plan.id}/extras`)
+			.set("Cookie", ownerCookie)
+			.send({ name: "Coffee" });
+		expect(blocked.status).toBe(429);
+		expect(blocked.body).toEqual({ error: "Too many shopping list extras. Please try again later." });
+		expect(await prisma.planExtraItem.count({ where: { planId: plan.id } })).toBe(2);
 	});
 });
