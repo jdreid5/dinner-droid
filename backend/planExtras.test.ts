@@ -360,20 +360,49 @@ describe("plan extras API (SQLite integration)", () => {
 			expect(created.status).toBe(201);
 		}
 
-		const [first, second] = await Promise.all([
-			request(app())
-				.post(`/api/plans/${plan.id}/extras`)
-				.set("Cookie", ownerCookie)
-				.send({ name: "Milk" }),
-			request(app())
-				.post(`/api/plans/${plan.id}/extras`)
-				.set("Cookie", ownerCookie)
-				.send({ name: "Bin bags" }),
-		]);
-		const statuses = [first.status, second.status].sort();
-		expect(statuses).toEqual([201, 400]);
-		expect([first.body.error, second.body.error]).toContain(EXTRA_LIMIT_ERROR);
-		expect(await prisma.planExtraItem.count({ where: { planId: plan.id } })).toBe(50);
+		const pause = () => new Promise((resolve) => setTimeout(resolve, 40));
+		const wrapCount = (delegate: { count: (...args: never[]) => Promise<unknown> }) => {
+			const originalCount = delegate.count.bind(delegate);
+			delegate.count = (async (...args: never[]) => {
+				const result = await originalCount(...args);
+				await pause();
+				return result;
+			}) as typeof delegate.count;
+			return () => {
+				delegate.count = originalCount;
+			};
+		};
+		const restoreRootCount = wrapCount(prisma.planExtraItem as never);
+		const originalTransaction = prisma.$transaction.bind(prisma);
+		prisma.$transaction = (async (arg: unknown, options?: unknown) => {
+			if (typeof arg !== "function") {
+				return originalTransaction(arg as never, options as never);
+			}
+			return originalTransaction(async (tx) => {
+				wrapCount((tx as PrismaClient).planExtraItem as never);
+				return (arg as (tx: PrismaClient) => Promise<unknown>)(tx as unknown as PrismaClient);
+			}, options as never);
+		}) as typeof prisma.$transaction;
+
+		try {
+			const [first, second] = await Promise.all([
+				request(app())
+					.post(`/api/plans/${plan.id}/extras`)
+					.set("Cookie", ownerCookie)
+					.send({ name: "Milk" }),
+				request(app())
+					.post(`/api/plans/${plan.id}/extras`)
+					.set("Cookie", ownerCookie)
+					.send({ name: "Bin bags" }),
+			]);
+			const statuses = [first.status, second.status].sort();
+			expect(statuses).toEqual([201, 400]);
+			expect([first.body.error, second.body.error]).toContain(EXTRA_LIMIT_ERROR);
+			expect(await prisma.planExtraItem.count({ where: { planId: plan.id } })).toBe(50);
+		} finally {
+			restoreRootCount();
+			prisma.$transaction = originalTransaction;
+		}
 	});
 
 	it("creates one extra when the same name is added twice at once", async () => {

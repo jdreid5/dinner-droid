@@ -66,12 +66,30 @@ import {
 	type GuidedProgress,
 } from "@/lib/guidedShopping";
 import {
+	EXTRA_AMOUNT_TOO_LONG_ERROR,
 	extraToShoppingItem,
 	extrasFromResponse,
 	formatExtraAmount,
 	isMissingPlanExtraError,
 	validateExtraDraft,
 } from "@/lib/planExtras";
+
+const EXTRA_FOCUS_SCROLL_CLASS = "scroll-mt-24";
+
+function extraFocusWasTakenElsewhere(origin: HTMLElement | null): boolean {
+	const active = document.activeElement;
+	if (origin && active === origin) return false;
+	const lost =
+		active == null ||
+		active === document.body ||
+		active === document.documentElement ||
+		!(active instanceof HTMLElement) ||
+		!active.isConnected;
+	if (!lost) return true;
+	if (!origin || !origin.isConnected) return false;
+	if (origin instanceof HTMLButtonElement && origin.disabled) return false;
+	return true;
+}
 import GuidedShopping from "./GuidedShopping";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
@@ -242,7 +260,12 @@ export default function ShoppingList({
 	const [extraRemoveErrors, setExtraRemoveErrors] = useState<Record<number, string>>({});
 	const [guidedFocusNonce, setGuidedFocusNonce] = useState(0);
 	const extraNameInputRef = useRef<HTMLInputElement | null>(null);
+	const extraAmountInputRef = useRef<HTMLInputElement | null>(null);
 	const extraRemoveButtonRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+	const extraFocusOriginRef = useRef<HTMLElement | null>(null);
+	const restoreExtraFocusRef = useRef(false);
+	const extraNameEditedRef = useRef(false);
+	const extraAmountEditedRef = useRef(false);
 	const refreshAfterPortionSave = useCallback(() => {
 		setError(null);
 		setListRevision((revision) => revision + 1);
@@ -396,10 +419,12 @@ export default function ShoppingList({
 	}, [editingKey]);
 
 	useEffect(() => {
+		if (!restoreExtraFocusRef.current) return;
+		if (viewMode === "shop" && shopLayout === "guided") return;
 		const failedId = Object.keys(extraRemoveErrors).at(-1);
 		if (!failedId) return;
 		extraRemoveButtonRefs.current[Number(failedId)]?.focus({ preventScroll: true });
-	}, [extraRemoveErrors, removingExtraIds]);
+	}, [extraRemoveErrors, removingExtraIds, shopLayout, viewMode]);
 
 	const extraItems = useMemo(() => extras.map(extraToShoppingItem), [extras]);
 	const listItems = useMemo(() => [...items, ...extraItems], [items, extraItems]);
@@ -646,10 +671,39 @@ export default function ShoppingList({
 		}
 	};
 
+	const rememberExtraFocusOrigin = () => {
+		extraFocusOriginRef.current =
+			document.activeElement instanceof HTMLElement ? document.activeElement : null;
+	};
+
+	const captureExtraFocusRestore = () => {
+		restoreExtraFocusRef.current = !extraFocusWasTakenElsewhere(extraFocusOriginRef.current);
+	};
+
+	const focusNearestExtraControl = (preferredId?: number) => {
+		const tryFocus = (element: HTMLElement | null | undefined) => {
+			if (!element || !element.isConnected) return false;
+			if (element instanceof HTMLButtonElement && element.disabled) return false;
+			element.focus({ preventScroll: true });
+			return document.activeElement === element;
+		};
+		if (preferredId != null && tryFocus(extraRemoveButtonRefs.current[preferredId])) return;
+		const ids = extrasRef.current.map((extra) => extra.id);
+		const start = preferredId != null ? ids.indexOf(preferredId) : -1;
+		for (let distance = 1; distance <= ids.length; distance += 1) {
+			for (const index of [start + distance, start - distance]) {
+				if (index < 0 || index >= ids.length) continue;
+				if (tryFocus(extraRemoveButtonRefs.current[ids[index]])) return;
+			}
+		}
+		extraNameInputRef.current?.focus({ preventScroll: true });
+	};
+
 	const focusAfterExtraChange = (preferredId?: number) => {
 		queueMicrotask(() => {
+			if (!restoreExtraFocusRef.current) return;
 			if (preferredId != null) {
-				extraRemoveButtonRefs.current[preferredId]?.focus({ preventScroll: true });
+				focusNearestExtraControl(preferredId);
 				return;
 			}
 			extraNameInputRef.current?.focus({ preventScroll: true });
@@ -664,7 +718,11 @@ export default function ShoppingList({
 		const validated = validateExtraDraft(submittedName, submittedAmount, extras);
 		if (!validated.ok) {
 			setExtraFormError(validated.error);
-			extraNameInputRef.current?.focus({ preventScroll: true });
+			if (validated.error === EXTRA_AMOUNT_TOO_LONG_ERROR) {
+				extraAmountInputRef.current?.focus({ preventScroll: true });
+			} else {
+				extraNameInputRef.current?.focus({ preventScroll: true });
+			}
 			return;
 		}
 
@@ -674,6 +732,9 @@ export default function ShoppingList({
 				: null;
 		const keepGuidedKey = guidedScreen?.kind === "item" ? guidedScreen.item.key : null;
 
+		rememberExtraFocusOrigin();
+		extraNameEditedRef.current = false;
+		extraAmountEditedRef.current = false;
 		addingExtraRef.current = true;
 		setAddingExtra(true);
 		setExtraFormError(null);
@@ -696,13 +757,17 @@ export default function ShoppingList({
 					return { ...prev, cursorKey: keepGuidedKey };
 				});
 			}
-			setExtraName((current) => (current === submittedName ? "" : current));
-			setExtraAmount((current) => (current === submittedAmount ? "" : current));
+			if (!extraNameEditedRef.current) setExtraName("");
+			if (!extraAmountEditedRef.current) setExtraAmount("");
 			setLiveAnnouncement(`Added ${extra.name} to the shopping list.`);
+			captureExtraFocusRestore();
 			focusAfterExtraChange();
 		} catch (err) {
 			setExtraFormError(getUserFacingErrorMessage(err, "Could not add that extra."));
-			extraNameInputRef.current?.focus({ preventScroll: true });
+			captureExtraFocusRestore();
+			if (restoreExtraFocusRef.current) {
+				extraNameInputRef.current?.focus({ preventScroll: true });
+			}
 		} finally {
 			addingExtraRef.current = false;
 			setAddingExtra(false);
@@ -736,8 +801,11 @@ export default function ShoppingList({
 			delete next[extraId];
 			return next;
 		});
+		captureExtraFocusRestore();
 		if (viewMode === "shop" && shopLayout === "guided") {
-			setGuidedFocusNonce((nonce) => nonce + 1);
+			if (restoreExtraFocusRef.current) {
+				setGuidedFocusNonce((nonce) => nonce + 1);
+			}
 			return;
 		}
 		focusAfterExtraChange(neighbourId);
@@ -745,6 +813,7 @@ export default function ShoppingList({
 
 	const handleRemoveExtra = async (extraId: number) => {
 		if (removingExtraIdsRef.current.has(extraId)) return;
+		rememberExtraFocusOrigin();
 		const currentIndex = extras.findIndex((extra) => extra.id === extraId);
 		const neighbourId =
 			extras[currentIndex + 1]?.id ?? extras[currentIndex - 1]?.id ?? undefined;
@@ -765,6 +834,7 @@ export default function ShoppingList({
 				return;
 			}
 			const message = getUserFacingErrorMessage(err, "Could not remove that extra.");
+			captureExtraFocusRestore();
 			setExtraRemoveErrors((prev) => ({ ...prev, [extraId]: message }));
 			setLiveAnnouncement(message);
 		} finally {
@@ -827,7 +897,7 @@ export default function ShoppingList({
 											className="h-4 w-4 flex-shrink-0 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 										/>
 										<span
-											className={`text-sm text-ink ${
+											className={`min-w-0 break-all text-sm text-ink ${
 												isChecked ? "line-through" : ""
 											}`}
 										>
@@ -850,7 +920,7 @@ export default function ShoppingList({
 											disabled={extraRemoving}
 											aria-busy={extraRemoving}
 											aria-label={`Remove ${item.name}`}
-											className="inline-flex min-h-11 min-w-11 -my-2 cursor-pointer items-center justify-center rounded px-2 text-xs text-muted underline hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50"
+											className={`inline-flex min-h-11 min-w-11 -my-2 cursor-pointer items-center justify-center rounded px-2 text-xs text-muted underline hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 ${EXTRA_FOCUS_SCROLL_CLASS}`}
 										>
 											{extraRemoving ? "Removing..." : "Remove"}
 										</button>
@@ -1273,10 +1343,18 @@ export default function ShoppingList({
 								type="text"
 								name="extra-name"
 								autoComplete="off"
+								className={EXTRA_FOCUS_SCROLL_CLASS}
 								value={extraName}
-								onChange={(event) => setExtraName(event.target.value)}
-								aria-invalid={Boolean(extraFormError)}
-								aria-describedby={extraFormError ? "extra-form-error" : undefined}
+								onChange={(event) => {
+									extraNameEditedRef.current = true;
+									setExtraName(event.target.value);
+								}}
+								aria-invalid={Boolean(extraFormError) && extraFormError !== EXTRA_AMOUNT_TOO_LONG_ERROR}
+								aria-describedby={
+									extraFormError && extraFormError !== EXTRA_AMOUNT_TOO_LONG_ERROR
+										? "extra-form-error"
+										: undefined
+								}
 							/>
 						</div>
 						<div className="sm:w-40">
@@ -1284,19 +1362,28 @@ export default function ShoppingList({
 								Amount (optional)
 							</label>
 							<Input
+								ref={extraAmountInputRef}
 								id="extra-amount"
 								type="text"
 								name="extra-amount"
 								autoComplete="off"
+								className={EXTRA_FOCUS_SCROLL_CLASS}
 								value={extraAmount}
-								onChange={(event) => setExtraAmount(event.target.value)}
+								onChange={(event) => {
+									extraAmountEditedRef.current = true;
+									setExtraAmount(event.target.value);
+								}}
 								placeholder="e.g. 2 pints"
+								aria-invalid={extraFormError === EXTRA_AMOUNT_TOO_LONG_ERROR}
+								aria-describedby={
+									extraFormError === EXTRA_AMOUNT_TOO_LONG_ERROR ? "extra-form-error" : undefined
+								}
 							/>
 						</div>
 						<Button
 							type="submit"
 							size="sm"
-							className="min-h-11 sm:mb-0"
+							className={`min-h-11 sm:mb-0 ${EXTRA_FOCUS_SCROLL_CLASS}`}
 							disabled={addingExtra}
 						>
 							{addingExtra ? "Adding..." : "Add"}
@@ -1349,6 +1436,7 @@ export default function ShoppingList({
 						removingExtraIds={removingExtraIds}
 						removeError={guidedRemoveError}
 						focusNonce={guidedFocusNonce}
+						restoreRemoveFocus={restoreExtraFocusRef.current}
 					/>
 				) : (
 					<>

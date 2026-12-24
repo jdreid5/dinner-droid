@@ -674,6 +674,9 @@ describe("shopping list extras", () => {
 		expect(screen.getByLabelText("Amount (optional)")).toHaveValue("a".repeat(41));
 		await user.click(screen.getByRole("button", { name: "Add" }));
 		expect(await screen.findByRole("alert")).toHaveTextContent("Amount must be 40 characters or fewer.");
+		expect(screen.getByLabelText("Amount (optional)")).toHaveFocus();
+		expect(screen.getByLabelText("Amount (optional)")).toHaveAttribute("aria-invalid", "true");
+		expect(screen.getByLabelText("Item name")).not.toHaveAttribute("aria-invalid", "true");
 		expect(api.addPlanExtra).not.toHaveBeenCalled();
 	});
 
@@ -775,5 +778,201 @@ describe("shopping list extras", () => {
 
 		resolveAdd?.({ extra: { id: 71, name: "Coffee", qtyText: null } });
 		expect(await screen.findByText("Coffee")).toBeInTheDocument();
+	});
+
+	it("leaves focus in the name box when a removal finishes while the user is typing", async () => {
+		const user = userEvent.setup();
+		let resolveRemove: ((value: { ok: boolean; id: number }) => void) | undefined;
+		const sponges: PlanExtra = { id: 14, name: "Sponges", qtyText: null };
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: recipeItems,
+			extras: [milkExtra, bagsExtra, sponges],
+		});
+		vi.mocked(api.removePlanExtra).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveRemove = resolve;
+				}),
+		);
+		render(<ShoppingList planId={33} />);
+		await screen.findByText("2 pints Milk");
+
+		await user.click(screen.getByRole("button", { name: "Remove Milk" }));
+		await waitFor(() => expect(resolveRemove).toBeDefined());
+		await user.click(screen.getByLabelText("Item name"));
+		await user.type(screen.getByLabelText("Item name"), "Tea");
+		resolveRemove?.({ ok: true, id: 11 });
+		await waitFor(() => {
+			expect(screen.queryByText("2 pints Milk")).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("status")).toHaveTextContent("Removed Milk from the shopping list.");
+		expect(screen.getByLabelText("Item name")).toHaveFocus();
+		await user.keyboard(" bags");
+		expect(screen.getByLabelText("Item name")).toHaveValue("Tea bags");
+		expect(api.removePlanExtra).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("Bin bags")).toBeInTheDocument();
+	});
+
+	it("leaves focus in the name box when a removal fails while the user is typing", async () => {
+		const user = userEvent.setup();
+		let rejectRemove: ((reason: Error) => void) | undefined;
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: recipeItems,
+			extras: [milkExtra, bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockImplementation(
+			() =>
+				new Promise((_, reject) => {
+					rejectRemove = reject;
+				}),
+		);
+		render(<ShoppingList planId={34} />);
+		await screen.findByText("2 pints Milk");
+
+		await user.click(screen.getByRole("button", { name: "Remove Milk" }));
+		await waitFor(() => expect(rejectRemove).toBeDefined());
+		await user.click(screen.getByLabelText("Item name"));
+		await user.type(screen.getByLabelText("Item name"), "Tea");
+		rejectRemove?.(new Error("Could not remove that extra."));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not remove that extra.");
+		expect(screen.getByRole("status")).toHaveTextContent("Could not remove that extra.");
+		expect(screen.getByLabelText("Item name")).toHaveFocus();
+		await user.keyboard(" ");
+		expect(screen.getByLabelText("Item name")).toHaveValue("Tea ");
+		expect(api.removePlanExtra).toHaveBeenCalledTimes(1);
+		expect(screen.getByText("2 pints Milk")).toBeInTheDocument();
+	});
+
+	it("keeps amount text typed after an add is submitted, including the same amount", async () => {
+		const user = userEvent.setup();
+		let resolveAdd: ((value: { extra: PlanExtra }) => void) | undefined;
+		vi.mocked(api.addPlanExtra).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveAdd = resolve;
+				}),
+		);
+		render(<ShoppingList planId={35} />);
+		await screen.findByLabelText("Item name");
+		await user.type(screen.getByLabelText("Item name"), "Coffee");
+		await user.type(screen.getByLabelText("Amount (optional)"), "1 box");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(resolveAdd).toBeDefined());
+		await user.click(screen.getByLabelText("Amount (optional)"));
+		await user.clear(screen.getByLabelText("Amount (optional)"));
+		await user.type(screen.getByLabelText("Amount (optional)"), "1 box");
+		resolveAdd?.({ extra: { id: 81, name: "Coffee", qtyText: "1 box" } });
+		expect(await screen.findByText("1 box Coffee")).toBeInTheDocument();
+		expect(screen.getByLabelText("Amount (optional)")).toHaveValue("1 box");
+		expect(screen.getByLabelText("Amount (optional)")).toHaveFocus();
+		await user.type(screen.getByLabelText("Amount (optional)"), " more");
+		expect(screen.getByLabelText("Amount (optional)")).toHaveValue("1 box more");
+		expect(screen.getByLabelText("Item name")).toHaveValue("");
+	});
+
+	it("leaves focus in the amount box when an add fails while the user is typing there", async () => {
+		const user = userEvent.setup();
+		let rejectAdd: ((reason: Error) => void) | undefined;
+		vi.mocked(api.addPlanExtra).mockImplementation(
+			() =>
+				new Promise((_, reject) => {
+					rejectAdd = reject;
+				}),
+		);
+		render(<ShoppingList planId={36} />);
+		await screen.findByLabelText("Item name");
+		await user.type(screen.getByLabelText("Item name"), "Coffee");
+		await user.click(screen.getByRole("button", { name: "Add" }));
+		await waitFor(() => expect(rejectAdd).toBeDefined());
+		await user.click(screen.getByLabelText("Amount (optional)"));
+		await user.type(screen.getByLabelText("Amount (optional)"), "1 jar");
+		rejectAdd?.(new Error("Could not add that extra."));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not add that extra.");
+		expect(screen.getByLabelText("Amount (optional)")).toHaveFocus();
+		expect(screen.getByLabelText("Amount (optional)")).toHaveValue("1 jar");
+		expect(screen.getByLabelText("Item name")).toHaveValue("Coffee");
+	});
+
+	it("moves focus to a control that can take it when the next remove button is disabled", async () => {
+		const user = userEvent.setup();
+		const resolvers = new Map<number, (value: { ok: boolean; id: number }) => void>();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: recipeItems,
+			extras: [milkExtra, bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockImplementation(
+			(_planId, extraId) =>
+				new Promise((resolve) => {
+					resolvers.set(extraId, resolve);
+				}),
+		);
+		render(<ShoppingList planId={37} />);
+		await screen.findByText("2 pints Milk");
+
+		await user.click(screen.getByRole("button", { name: "Remove Milk" }));
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		await waitFor(() => expect(resolvers.size).toBe(2));
+		resolvers.get(11)?.({ ok: true, id: 11 });
+		await waitFor(() => {
+			expect(screen.queryByText("2 pints Milk")).not.toBeInTheDocument();
+		});
+		expect(screen.getByRole("button", { name: "Remove Bin bags" })).toBeDisabled();
+		expect(screen.getByLabelText("Item name")).toHaveFocus();
+
+		resolvers.get(12)?.({ ok: true, id: 12 });
+		await waitFor(() => {
+			expect(screen.queryByText("Bin bags")).not.toBeInTheDocument();
+		});
+	});
+
+	it("returns guided focus to the remove button after a failed removal", async () => {
+		const user = userEvent.setup();
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ ingredientId: 202, name: "onions", qty: 2, unit: null, isPantry: false }],
+			extras: [bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockRejectedValue(new Error("Could not remove that extra."));
+		render(<ShoppingList planId={38} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await user.click(screen.getByRole("button", { name: "Done onions" }));
+		expect(screen.getByRole("heading", { name: /Bin bags/i })).toBeInTheDocument();
+
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		expect(await screen.findByRole("alert")).toHaveTextContent("Could not remove that extra.");
+		await waitFor(() => {
+			expect(screen.getByRole("button", { name: "Remove Bin bags" })).toHaveFocus();
+		});
+	});
+
+	it("leaves guided focus in the name box when a removal finishes while the user is typing", async () => {
+		const user = userEvent.setup();
+		let resolveRemove: ((value: { ok: boolean; id: number }) => void) | undefined;
+		vi.mocked(api.getShoppingList).mockResolvedValue({
+			items: [{ ingredientId: 202, name: "onions", qty: 2, unit: null, isPantry: false }],
+			extras: [bagsExtra],
+		});
+		vi.mocked(api.removePlanExtra).mockImplementation(
+			() =>
+				new Promise((resolve) => {
+					resolveRemove = resolve;
+				}),
+		);
+		render(<ShoppingList planId={39} />);
+		await screen.findByText(/2 onions/i);
+		await user.click(screen.getByRole("button", { name: "Shop at Tesco" }));
+		await user.click(screen.getByRole("button", { name: "Guided" }));
+		await user.click(screen.getByRole("button", { name: "Done onions" }));
+
+		await user.click(screen.getByRole("button", { name: "Remove Bin bags" }));
+		await waitFor(() => expect(resolveRemove).toBeDefined());
+		await user.click(screen.getByLabelText("Item name"));
+		await user.type(screen.getByLabelText("Item name"), "Tea");
+		resolveRemove?.({ ok: true, id: 12 });
+		expect(await screen.findByRole("heading", { name: /Finished/i })).toBeInTheDocument();
+		expect(screen.getByText("Removed Bin bags from the shopping list.")).toBeInTheDocument();
+		expect(screen.getByLabelText("Item name")).toHaveFocus();
+		expect(api.removePlanExtra).toHaveBeenCalledTimes(1);
 	});
 });

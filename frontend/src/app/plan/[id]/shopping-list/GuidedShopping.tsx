@@ -34,6 +34,7 @@ type GuidedShoppingProps = {
 	removingExtraIds?: readonly number[];
 	removeError?: string | null;
 	focusNonce?: number;
+	restoreRemoveFocus?: boolean;
 };
 
 function quantityLabel(item: KeyedShoppingItem): string | null {
@@ -61,6 +62,7 @@ export default function GuidedShopping({
 	removingExtraIds = [],
 	removeError,
 	focusNonce = 0,
+	restoreRemoveFocus = false,
 }: GuidedShoppingProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const removeButtonRef = useRef<HTMLButtonElement>(null);
@@ -78,9 +80,9 @@ export default function GuidedShopping({
 	}, [focusNonce]);
 
 	useEffect(() => {
-		if (!removeError) return;
+		if (!removeError || !restoreRemoveFocus) return;
 		removeButtonRef.current?.focus({ preventScroll: true });
-	}, [removeError, removingExtraIds]);
+	}, [removeError, removingExtraIds, restoreRemoveFocus]);
 
 	const advance = (action: () => void) => {
 		action();
@@ -123,7 +125,7 @@ export default function GuidedShopping({
 					<Button
 						variant="ghost"
 						size="sm"
-						className="min-h-11 shrink-0"
+						className="min-h-11 shrink-0 scroll-mt-24"
 						onClick={() => advance(onReset)}
 						aria-label="Reset shopping progress"
 					>
@@ -197,7 +199,7 @@ export default function GuidedShopping({
 						<h2
 							ref={headingRef}
 							tabIndex={-1}
-							className="break-words text-3xl leading-tight text-ink outline-none"
+							className="break-all text-3xl leading-tight text-ink outline-none"
 						>
 							{current.name}
 							<span className="sr-only">
@@ -205,7 +207,7 @@ export default function GuidedShopping({
 							</span>
 						</h2>
 						{amount && (
-							<p className="text-2xl tabular-nums text-ink">{amount}</p>
+							<p className="break-all text-2xl tabular-nums text-ink">{amount}</p>
 						)}
 						{needsReview && (
 							<p className="text-base text-ink">
@@ -260,7 +262,7 @@ export default function GuidedShopping({
 								ref={removeButtonRef}
 								variant="outline"
 								size="lg"
-								className="w-full"
+								className="w-full scroll-mt-24"
 								onClick={() => onRemoveExtra(current.extraId!)}
 								disabled={extraRemoving}
 								aria-busy={extraRemoving}
