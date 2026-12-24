@@ -7,6 +7,9 @@ import {
 	getProductChoices,
 	getShoppingList,
 	getUserFacingErrorMessage,
+	BrowseSearchUnavailableError,
+	getBrowseRecipes,
+	getMe,
 	importRecipe,
 	signup,
 	updatePlanItemPortions,
@@ -435,5 +438,84 @@ describe("importRecipe", () => {
 			status: 429,
 			message: "Too many recipe imports. Please try again later.",
 		});
+	});
+});
+
+const emptyBrowseQuery = {
+	q: "",
+	time: null,
+	kcal: null,
+	fav: false,
+	sort: "newest" as const,
+	page: 1,
+};
+
+describe("browse session requests", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("fetches the session and the browse list without caching", async () => {
+		const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+			const url = String(input);
+			if (url.includes("/api/auth/me")) {
+				return new Response(JSON.stringify({ user: { id: 1, email: "cook@example.com", name: "Cook" } }), {
+					status: 200,
+					headers: { "Content-Type": "application/json" },
+				});
+			}
+			return new Response(
+				JSON.stringify({ items: [], total: 0, missingCount: 0, page: 1, pageSize: 24 }),
+				{ status: 200, headers: { "Content-Type": "application/json" } },
+			);
+		});
+
+		await getMe();
+		await getBrowseRecipes(emptyBrowseQuery);
+
+		expect(fetchSpy).toHaveBeenCalledWith(
+			expect.stringContaining("/api/auth/me"),
+			expect.objectContaining({ cache: "no-store" }),
+		);
+		expect(fetchSpy).toHaveBeenCalledWith(
+			expect.stringContaining("/api/browse-recipes"),
+			expect.objectContaining({ cache: "no-store" }),
+		);
+	});
+});
+
+describe("getBrowseRecipes", () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	it("treats a 503 without a search as a load failure", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			new Response("Service Unavailable", { status: 503, statusText: "Service Unavailable" }),
+		);
+		await expect(getBrowseRecipes(emptyBrowseQuery)).rejects.toThrow("Failed to fetch recipes");
+		await expect(getBrowseRecipes(emptyBrowseQuery)).rejects.not.toBeInstanceOf(BrowseSearchUnavailableError);
+	});
+
+	it("treats our search-unavailable 503 as a search failure only when a search is present", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			new Response(JSON.stringify({ error: "Search is unavailable" }), {
+				status: 503,
+				headers: { "Content-Type": "application/json" },
+			}),
+		);
+		await expect(getBrowseRecipes({ ...emptyBrowseQuery, q: "soup", sort: "relevance" })).rejects.toBeInstanceOf(
+			BrowseSearchUnavailableError,
+		);
+		await expect(getBrowseRecipes(emptyBrowseQuery)).rejects.toThrow("Failed to fetch recipes");
+	});
+
+	it("treats a generic 503 during a search as a load failure", async () => {
+		vi.spyOn(globalThis, "fetch").mockImplementation(async () =>
+			new Response("Service Unavailable", { status: 503, statusText: "Service Unavailable" }),
+		);
+		await expect(getBrowseRecipes({ ...emptyBrowseQuery, q: "soup", sort: "relevance" })).rejects.toThrow(
+			"Failed to fetch recipes",
+		);
 	});
 });

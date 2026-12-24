@@ -47,6 +47,8 @@ import {
 	type UserPhotoFileRef,
 } from "./lib/deleteUserPhotos";
 import { searchRecipes } from "./search/searchRecipes";
+import { browseRecipes, type SearchVisibleRecipeIdsFn } from "./lib/browseRecipes";
+import { SearchUnavailableError } from "./search/searchVisibleRecipeIds";
 import { createImportRouter } from "./import";
 import { isValidRetailerSlug, type RetailerSlug } from "./lib/retailerUrlBuilder";
 import { parseRetailerProductUrl, validateOptionalLabel } from "./lib/retailerProductUrl";
@@ -202,6 +204,7 @@ export type CreateAppOptions = {
 	prisma?: PrismaClient;
 	env?: NodeJS.ProcessEnv;
 	searchRecipesFn?: typeof searchRecipes;
+	browseSearchFn?: SearchVisibleRecipeIdsFn;
 	frontendOrigin?: string;
 	trustProxy?: number | false;
 	proxySharedSecret?: string | null;
@@ -1021,6 +1024,26 @@ const planWithItemsInclude = {
 	},
 };
 
+function searchUnavailableDetail(err: unknown): string | null {
+	const seen = new Set<unknown>();
+	let current: unknown = err;
+	while (current && typeof current === "object" && !seen.has(current)) {
+		seen.add(current);
+		const record = current as {
+			code?: unknown;
+			httpStatus?: unknown;
+			response?: { status?: unknown };
+			cause?: unknown;
+		};
+		const status = record.httpStatus ?? record.response?.status;
+		if (typeof status === "number" && Number.isFinite(status)) return String(status);
+		if (typeof record.code === "string" && record.code.length > 0) return record.code;
+		if (typeof record.code === "number" && Number.isFinite(record.code)) return String(record.code);
+		current = record.cause;
+	}
+	return null;
+}
+
 export function createApp(options: CreateAppOptions = {}): Express {
 	const env = options.env ?? process.env;
 	const frontendOrigin = options.frontendOrigin ?? resolveFrontendOrigin(env);
@@ -1029,6 +1052,7 @@ export function createApp(options: CreateAppOptions = {}): Express {
 
 	const prisma = options.prisma ?? createPrismaClient();
 	const search = options.searchRecipesFn ?? searchRecipes;
+	const browseSearch = options.browseSearchFn ?? undefined;
 	const app = express();
 	const builtinRecipeAllowlist = readBuiltinRecipeAllowlist(env);
 	warnIfBuiltinRecipeAllowlistClosed(builtinRecipeAllowlist);
@@ -1229,6 +1253,38 @@ export function createApp(options: CreateAppOptions = {}): Express {
 			return res.json(results);
 		} catch (err: unknown) {
 			return sendServerError(res, err, "GET /api/searched-recipes", true);
+		}
+	});
+
+	app.get("/api/browse-recipes", optionalAuth, async (req: Request, res: Response) => {
+		res.setHeader("Cache-Control", "private, no-store");
+		try {
+			const result = await browseRecipes(
+				prisma,
+				recipeViewer(req),
+				builtinRecipeAllowlist,
+				{
+					q: req.query.q,
+					time: req.query.time,
+					kcal: req.query.kcal,
+					fav: req.query.fav,
+					sort: req.query.sort,
+					page: req.query.page,
+				},
+				browseSearch,
+			);
+			return res.json(result);
+		} catch (err: unknown) {
+			if (err instanceof SearchUnavailableError) {
+				const detail = searchUnavailableDetail(err);
+				console.error(
+					detail
+						? `[GET /api/browse-recipes] Search is unavailable (${detail})`
+						: "[GET /api/browse-recipes] Search is unavailable",
+				);
+				return res.status(503).json({ error: "Search is unavailable" });
+			}
+			return sendServerError(res, err, "GET /api/browse-recipes", true);
 		}
 	});
 

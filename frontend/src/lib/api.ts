@@ -1,4 +1,6 @@
 import type { Recipe, Plan, PlanItemSummary, PlanExtra, ShoppingListItem, User, FavouriteRecipe, ProductChoice, RecipeWriteBody } from "@/app/types/recipe";
+import type { BrowseQuery, BrowseRecipesResult } from "@/lib/browseQuery";
+import { browseApiSearch } from "@/lib/browseQuery";
 import type { RecipeImportDraft } from "@/lib/recipeImport";
 import type { RetailerSlug } from "@/lib/retailer";
 
@@ -139,6 +141,49 @@ export async function getSearchedRecipes(query: string): Promise<Recipe[]> {
 	});
 	if (!res.ok) {
 		throw new Error(`Failed to fetch searched recipes: ${res.statusText}`);
+	}
+	return res.json();
+}
+
+export class BrowseEndpointMissingError extends Error {
+	constructor() {
+		super("Browse endpoint missing");
+		this.name = "BrowseEndpointMissingError";
+	}
+}
+
+export class BrowseSearchUnavailableError extends Error {
+	constructor() {
+		super("Search isn't working right now");
+		this.name = "BrowseSearchUnavailableError";
+	}
+}
+
+export async function getBrowseRecipes(query: BrowseQuery): Promise<BrowseRecipesResult> {
+	const search = browseApiSearch(query);
+	const res = await fetch(`${getApiBase()}/api/browse-recipes${search ? `?${search}` : ""}`, {
+		cache: "no-store",
+		headers: { ...(await authHeaders()) },
+	});
+	if (res.status === 404) {
+		throw new BrowseEndpointMissingError();
+	}
+	if (res.status === 503) {
+		const body = await res.text();
+		let searchUnavailable = false;
+		try {
+			const parsed = JSON.parse(body) as { error?: unknown };
+			searchUnavailable = parsed.error === "Search is unavailable";
+		} catch {
+			searchUnavailable = false;
+		}
+		if (searchUnavailable && query.q) {
+			throw new BrowseSearchUnavailableError();
+		}
+		throw new Error(`Failed to fetch recipes: ${res.statusText}`);
+	}
+	if (!res.ok) {
+		throw new Error(`Failed to fetch recipes: ${res.statusText}`);
 	}
 	return res.json();
 }
@@ -644,10 +689,20 @@ export async function logout(): Promise<{ ok: boolean }> {
 }
 
 export async function getMe(): Promise<{ user: User }> {
-	const res = await fetch("/api/auth/me", { cache: "no-store" });
+	const res = await fetch(`${getApiBase()}/api/auth/me`, {
+		cache: "no-store",
+		headers: { ...(await authHeaders()) },
+	});
 	if (!res.ok) {
-		const body = await res.json().catch(() => ({}));
-		throw new Error(body.error ?? `Not authenticated (${res.status})`);
+		const body = await res.text();
+		let message = `Not authenticated (${res.status})`;
+		try {
+			const parsed = JSON.parse(body) as { error?: unknown };
+			if (typeof parsed.error === "string") message = parsed.error;
+		} catch {
+			// Keep the status message when the body is not JSON.
+		}
+		throw new ApiError(message, res.status, res.statusText, body);
 	}
 	return res.json();
 }
