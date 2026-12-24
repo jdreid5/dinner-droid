@@ -34,7 +34,7 @@ type GuidedShoppingProps = {
 	removingExtraIds?: readonly number[];
 	removeError?: string | null;
 	focusNonce?: number;
-	restoreRemoveFocus?: boolean;
+	removeFocusNonce?: number;
 };
 
 function quantityLabel(item: KeyedShoppingItem): string | null {
@@ -62,10 +62,11 @@ export default function GuidedShopping({
 	removingExtraIds = [],
 	removeError,
 	focusNonce = 0,
-	restoreRemoveFocus = false,
+	removeFocusNonce = 0,
 }: GuidedShoppingProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const removeButtonRef = useRef<HTMLButtonElement>(null);
+	const focusedRemoveNonceRef = useRef(removeFocusNonce);
 	const [focusGeneration, setFocusGeneration] = useState(0);
 	const screen = getGuidedScreen(items, progress);
 
@@ -80,9 +81,12 @@ export default function GuidedShopping({
 	}, [focusNonce]);
 
 	useEffect(() => {
-		if (!removeError || !restoreRemoveFocus) return;
-		removeButtonRef.current?.focus({ preventScroll: true });
-	}, [removeError, removingExtraIds, restoreRemoveFocus]);
+		if (removeFocusNonce === 0 || focusedRemoveNonceRef.current === removeFocusNonce) return;
+		const button = removeButtonRef.current;
+		if (!button || button.disabled) return;
+		button.focus({ preventScroll: true });
+		focusedRemoveNonceRef.current = removeFocusNonce;
+	}, [removeFocusNonce, removingExtraIds]);
 
 	const advance = (action: () => void) => {
 		action();
@@ -199,7 +203,7 @@ export default function GuidedShopping({
 						<h2
 							ref={headingRef}
 							tabIndex={-1}
-							className="break-all text-3xl leading-tight text-ink outline-none"
+							className="break-words text-3xl leading-tight text-ink outline-none"
 						>
 							{current.name}
 							<span className="sr-only">
@@ -207,7 +211,7 @@ export default function GuidedShopping({
 							</span>
 						</h2>
 						{amount && (
-							<p className="break-all text-2xl tabular-nums text-ink">{amount}</p>
+							<p className="break-words text-2xl tabular-nums text-ink">{amount}</p>
 						)}
 						{needsReview && (
 							<p className="text-base text-ink">
