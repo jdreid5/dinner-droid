@@ -1,4 +1,5 @@
-import type { ShoppingListItem } from "@/app/types/recipe";
+import type { PlanExtra, ShoppingListItem } from "@/app/types/recipe";
+import { extraShoppingKey, formatExtraCopyLine } from "@/lib/planExtras";
 
 export interface ShoppingListCounts {
 	totalItems: number;
@@ -8,7 +9,8 @@ export interface ShoppingListCounts {
 export function buildPlainTextList(
 	shoppingItems: ShoppingListItem[],
 	pantryItems: ShoppingListItem[],
-	portions: number
+	portions: number,
+	extras: PlanExtra[] = [],
 ): string {
 	const lines: string[] = [`Shopping List - ${portions} portions`, ""];
 	
@@ -19,6 +21,13 @@ export function buildPlainTextList(
 				? item.name 
 				: `${item.qty}${unit} ${item.name}`;
 			lines.push(`• ${formatted}`);
+		});
+	}
+
+	if (extras.length > 0) {
+		lines.push("", "Extras:");
+		extras.forEach((extra) => {
+			lines.push(formatExtraCopyLine(extra));
 		});
 	}
 
@@ -105,8 +114,11 @@ export async function shareListText(title: string, text: string): Promise<ShareL
 
 export function shoppingItemKey(
 	item: Pick<ShoppingListItem, "name" | "unit"> &
-		Partial<Pick<ShoppingListItem, "private" | "userIngredientId">>,
+		Partial<Pick<ShoppingListItem, "private" | "userIngredientId" | "extraId">>,
 ): string {
+	if (item.extraId != null) {
+		return extraShoppingKey(item.extraId);
+	}
 	if (item.private && item.userIngredientId != null) {
 		return `private:${item.userIngredientId}|${item.unit ?? ""}`;
 	}

@@ -93,6 +93,16 @@ export type ShoppingListItem = {
 	isPantry: boolean;
 	/** True for a private ingredient. Those lines have no retailer product. */
 	private?: boolean;
+	/** Present only for a plan extra that is not a recipe ingredient. */
+	extraId?: number;
+	/** Free-text amount for an extra. Never treated as a number. */
+	qtyText?: string | null;
+};
+
+export type PlanExtra = {
+	id: number;
+	name: string;
+	qtyText: string | null;
 };
 
 export type PinnedProduct = {

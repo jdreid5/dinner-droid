@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import type { ProductChoice } from "@/app/types/recipe";
 import { Badge, Button } from "@/app/components/ui";
 import type { RetailerSlug } from "@/lib/retailer";
+import { formatExtraAmount } from "@/lib/planExtras";
 import {
 	getGuidedScreen,
 	resolveRetailerLink,
@@ -29,9 +30,15 @@ type GuidedShoppingProps = {
 	onReviewSkipped: () => void;
 	onCopy: () => void;
 	onShare: () => void;
+	onRemoveExtra?: (extraId: number) => void;
+	removingExtraIds?: readonly number[];
+	removeError?: string | null;
+	focusNonce?: number;
+	removeFocusNonce?: number;
 };
 
 function quantityLabel(item: KeyedShoppingItem): string | null {
+	if (item.extraId != null) return formatExtraAmount(item);
 	if (item.isPantry || item.qty == null) return null;
 	return item.unit ? `${item.qty} ${item.unit}` : `${item.qty}`;
 }
@@ -51,8 +58,16 @@ export default function GuidedShopping({
 	onReviewSkipped,
 	onCopy,
 	onShare,
+	onRemoveExtra,
+	removingExtraIds = [],
+	removeError,
+	focusNonce = 0,
+	removeFocusNonce = 0,
 }: GuidedShoppingProps) {
 	const headingRef = useRef<HTMLHeadingElement>(null);
+	const removeButtonRef = useRef<HTMLButtonElement>(null);
+	const focusedRemoveNonceRef = useRef(removeFocusNonce);
+	const focusedHeadingNonceRef = useRef(focusNonce);
 	const [focusGeneration, setFocusGeneration] = useState(0);
 	const screen = getGuidedScreen(items, progress);
 
@@ -60,6 +75,20 @@ export default function GuidedShopping({
 		if (focusGeneration === 0) return;
 		headingRef.current?.focus();
 	}, [focusGeneration]);
+
+	useEffect(() => {
+		if (focusNonce === 0 || focusedHeadingNonceRef.current === focusNonce) return;
+		headingRef.current?.focus({ preventScroll: true });
+		focusedHeadingNonceRef.current = focusNonce;
+	}, [focusNonce]);
+
+	useEffect(() => {
+		if (removeFocusNonce === 0 || focusedRemoveNonceRef.current === removeFocusNonce) return;
+		const button = removeButtonRef.current;
+		if (!button || button.disabled) return;
+		button.focus({ preventScroll: true });
+		focusedRemoveNonceRef.current = removeFocusNonce;
+	}, [removeFocusNonce, removingExtraIds]);
 
 	const advance = (action: () => void) => {
 		action();
@@ -78,7 +107,8 @@ export default function GuidedShopping({
 	const pinnedLabel =
 		link?.pinned && choice ? choice.label?.trim() || choice.product.name?.trim() || null : null;
 	const amount = current ? quantityLabel(current) : null;
-	const needsReview = Boolean(current && reviewKeys?.has(current.key));
+	const needsReview = Boolean(current && current.extraId == null && reviewKeys?.has(current.key));
+	const extraRemoving = Boolean(current?.extraId != null && removingExtraIds.includes(current.extraId));
 
 	return (
 		<div className="mx-auto w-full max-w-md">
@@ -101,7 +131,7 @@ export default function GuidedShopping({
 					<Button
 						variant="ghost"
 						size="sm"
-						className="min-h-11 shrink-0"
+						className="min-h-11 shrink-0 scroll-mt-24"
 						onClick={() => advance(onReset)}
 						aria-label="Reset shopping progress"
 					>
@@ -169,6 +199,7 @@ export default function GuidedShopping({
 							{screen.state === "done" && <Badge variant="secondary">Done</Badge>}
 							{needsReview && <Badge variant="accent">Needs another look</Badge>}
 							{current.isPantry && <Badge>Pantry</Badge>}
+							{current.extraId != null && <Badge>Extra</Badge>}
 							{link.pinned && <Badge variant="accent">Pinned</Badge>}
 						</div>
 						<h2
@@ -182,7 +213,7 @@ export default function GuidedShopping({
 							</span>
 						</h2>
 						{amount && (
-							<p className="text-2xl tabular-nums text-ink">{amount}</p>
+							<p className="break-words text-2xl tabular-nums text-ink">{amount}</p>
 						)}
 						{needsReview && (
 							<p className="text-base text-ink">
@@ -232,6 +263,25 @@ export default function GuidedShopping({
 						>
 							Back
 						</Button>
+						{current.extraId != null && onRemoveExtra && (
+							<Button
+								ref={removeButtonRef}
+								variant="outline"
+								size="lg"
+								className="w-full scroll-mt-24"
+								onClick={() => onRemoveExtra(current.extraId!)}
+								disabled={extraRemoving}
+								aria-busy={extraRemoving}
+								aria-label={`Remove ${current.name}`}
+							>
+								{extraRemoving ? "Removing..." : "Remove"}
+							</Button>
+						)}
+						{current.extraId != null && removeError && (
+							<p role="alert" className="text-sm text-red-600 dark:text-red-400">
+								{removeError}
+							</p>
+						)}
 					</div>
 				)}
 			</div>

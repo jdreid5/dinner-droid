@@ -7,6 +7,8 @@ import {
 	type RetailerSlug,
 } from "@/lib/retailer";
 import { shoppingItemKey } from "@/lib/shoppingListHelpers";
+import { extraShoppingKey, isExtraKey } from "@/lib/planExtras";
+import type { PlanExtra } from "@/app/types/recipe";
 
 export const GUIDED_PROGRESS_PREFIX = "dd_guided_progress_";
 
@@ -308,6 +310,48 @@ export function reconcileShoppingProgress(
 	}
 
 	return { done, skipped, cursorKey, phase, checkedQty, lastSeenQty, review, unknownQty };
+}
+
+function extraKeysInProgress(progress: GuidedProgress): string[] {
+	const keys = new Set<string>();
+	const consider = (key: string | null) => {
+		if (key && isExtraKey(key)) keys.add(key);
+	};
+	for (const key of progress.done) consider(key);
+	for (const key of progress.skipped) consider(key);
+	for (const key of progress.review) consider(key);
+	for (const key of progress.unknownQty ?? []) consider(key);
+	consider(progress.cursorKey);
+	for (const key of Object.keys(progress.checkedQty)) consider(key);
+	for (const key of Object.keys(progress.lastSeenQty)) consider(key);
+	return [...keys];
+}
+
+/**
+ * Recipe items plus extras, always with a null amount. When the shopping-list
+ * response has no extras field, keep saved extra ticks by reconciling against
+ * the extra keys already stored in this browser.
+ */
+export function qtyItemsForShoppingReconcile(
+	items: ShoppingListItem[],
+	extras: PlanExtra[] | undefined,
+	progress: GuidedProgress,
+): ShoppingQtyItem[] {
+	const recipeItems = items.map((item) => ({
+		key: shoppingItemKey(item),
+		qty: item.qty,
+		isPantry: item.isPantry,
+	}));
+	if (extras === undefined) {
+		return [
+			...recipeItems,
+			...extraKeysInProgress(progress).map((key) => ({ key, qty: null })),
+		];
+	}
+	return [
+		...recipeItems,
+		...extras.map((extra) => ({ key: extraShoppingKey(extra.id), qty: null })),
+	];
 }
 
 export function markQuantityChecked(

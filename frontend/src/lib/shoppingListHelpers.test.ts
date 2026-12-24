@@ -57,6 +57,20 @@ describe("buildPlainTextList", () => {
 		
 		expect(text).toContain("Shopping List - 2 portions");
 		expect(text).not.toContain("Pantry Items:");
+		expect(text).not.toContain("Extras:");
+	});
+
+	it("adds an Extras section after recipe items and before pantry items", () => {
+		const text = buildPlainTextList(mockShoppingItems, mockPantryItems, 2, [
+			{ id: 1, name: "Milk", qtyText: "2 pints" },
+			{ id: 2, name: "Bin bags", qtyText: null },
+		]);
+		expect(text).toContain("Extras:");
+		expect(text).toContain("• Milk (2 pints)");
+		expect(text).toContain("• Bin bags");
+		expect(text).not.toContain("null");
+		expect(text.indexOf("tomatoes")).toBeLessThan(text.indexOf("Extras:"));
+		expect(text.indexOf("Extras:")).toBeLessThan(text.indexOf("Pantry Items:"));
 	});
 
 	it("handles items without units", () => {

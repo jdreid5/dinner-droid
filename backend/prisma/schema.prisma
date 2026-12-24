@@ -185,8 +185,22 @@ model Plan {
   updatedAt DateTime @updatedAt
 
   items PlanItem[]
+  extras PlanExtraItem[]
 
   @@index([startsOn])
+}
+
+model PlanExtraItem {
+  id        Int      @id @default(autoincrement())
+  planId    Int
+  plan      Plan     @relation(fields: [planId], references: [id], onDelete: Cascade)
+  name      String
+  nameKey   String
+  qtyText   String?
+  createdAt DateTime @default(now())
+
+  @@unique([planId, nameKey])
+  @@index([planId])
 }
 
 model PlanItem {

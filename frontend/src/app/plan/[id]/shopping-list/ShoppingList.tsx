@@ -2,13 +2,15 @@
 
 import { Fragment, useState, useEffect, useRef, useSyncExternalStore, useCallback, useMemo } from "react";
 import Link from "next/link";
-import type { PlanItemSummary, ProductChoice, ShoppingListItem } from "@/app/types/recipe";
+import type { PlanExtra, PlanItemSummary, ProductChoice, ShoppingListItem } from "@/app/types/recipe";
 import {
 	ApiError,
+	addPlanExtra,
 	clearProductChoice,
 	getProductChoices,
 	getShoppingList,
 	getUserFacingErrorMessage,
+	removePlanExtra,
 	upsertProductChoice,
 } from "@/lib/api";
 import { useOptionalAuth } from "@/app/context/AuthContext";
@@ -48,12 +50,14 @@ import {
 	applyChecklistToggle,
 	getEmptyProgressSnapshot,
 	emptyGuidedProgress,
+	getGuidedScreen,
 	goToPreviousItem,
 	markItemDone,
 	markItemSkipped,
 	markQuantityChecked,
 	parseGuidedProgress,
 	readGuidedProgressRaw,
+	qtyItemsForShoppingReconcile,
 	reconcileShoppingProgress,
 	reviewSkippedItems,
 	subscribeGuidedProgress,
@@ -61,6 +65,37 @@ import {
 	updateGuidedProgress,
 	type GuidedProgress,
 } from "@/lib/guidedShopping";
+import {
+	EXTRA_AMOUNT_TOO_LONG_ERROR,
+	extraToShoppingItem,
+	extrasFromResponse,
+	formatExtraAmount,
+	isMissingPlanExtraError,
+	validateExtraDraft,
+} from "@/lib/planExtras";
+
+const EXTRA_FOCUS_SCROLL_CLASS = "scroll-mt-24";
+
+function extraFocusWasTakenElsewhere(origin: HTMLElement | null): boolean {
+	const active = document.activeElement;
+	const activeIsUsable =
+		active instanceof HTMLElement &&
+		active.isConnected &&
+		active !== document.body &&
+		active !== document.documentElement &&
+		!(
+			(active instanceof HTMLButtonElement ||
+				active instanceof HTMLInputElement ||
+				active instanceof HTMLSelectElement ||
+				active instanceof HTMLTextAreaElement) &&
+			active.disabled
+		);
+	if (origin && active === origin && activeIsUsable) return false;
+	if (activeIsUsable) return true;
+	if (!origin || !origin.isConnected) return false;
+	if (origin instanceof HTMLButtonElement && origin.disabled) return false;
+	return true;
+}
 import GuidedShopping from "./GuidedShopping";
 
 const CSV_HEADERS = ["Name", "Quantity", "Unit"];
@@ -133,6 +168,7 @@ function escapeCsvValue(value: string | number | null | undefined) {
 
 function buildShoppingListCsv(
 	shoppingItems: ShoppingListItem[],
+	extras: PlanExtra[],
 	pantryItems: ShoppingListItem[],
 ) {
 	const rows = [
@@ -141,6 +177,11 @@ function buildShoppingListCsv(
 			item.name,
 			item.qty,
 			item.unit,
+		]),
+		...extras.map((extra) => [
+			extra.name,
+			extra.qtyText ?? "",
+			"",
 		]),
 		...pantryItems.map((item) => [
 			item.name,
@@ -203,9 +244,34 @@ export default function ShoppingList({
 	);
 	const recipes = planItems ?? EMPTY_PLAN_ITEMS;
 	const [items, setItems] = useState<ShoppingListItem[]>([]);
+	const [extras, setExtras] = useState<PlanExtra[]>([]);
+	const itemsRef = useRef<ShoppingListItem[]>([]);
+	itemsRef.current = items;
+	const extrasRef = useRef<PlanExtra[]>([]);
+	extrasRef.current = extras;
+	const extrasKnownRef = useRef(false);
+	const loadGenerationRef = useRef(0);
+	const mutationGenerationRef = useRef(0);
 	const [loading, setLoading] = useState(true);
+	const [listReady, setListReady] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	const [listRevision, setListRevision] = useState(0);
+	const [extraName, setExtraName] = useState("");
+	const [extraAmount, setExtraAmount] = useState("");
+	const [extraFormError, setExtraFormError] = useState<string | null>(null);
+	const [addingExtra, setAddingExtra] = useState(false);
+	const addingExtraRef = useRef(false);
+	const [removingExtraIds, setRemovingExtraIds] = useState<number[]>([]);
+	const removingExtraIdsRef = useRef<Set<number>>(new Set());
+	const [extraRemoveErrors, setExtraRemoveErrors] = useState<Record<number, string>>({});
+	const [guidedFocusNonce, setGuidedFocusNonce] = useState(0);
+	const [guidedRemoveFocusNonce, setGuidedRemoveFocusNonce] = useState(0);
+	const extraNameInputRef = useRef<HTMLInputElement | null>(null);
+	const extraAmountInputRef = useRef<HTMLInputElement | null>(null);
+	const extraRemoveButtonRefs = useRef<Record<number, HTMLButtonElement | null>>({});
+	const pendingFailedRemoveFocusIdRef = useRef<number | null>(null);
+	const extraNameEditedRef = useRef(false);
+	const extraAmountEditedRef = useRef(false);
 	const refreshAfterPortionSave = useCallback(() => {
 		setError(null);
 		setListRevision((revision) => revision + 1);
@@ -275,28 +341,43 @@ export default function ShoppingList({
 
 	useEffect(() => {
 		let cancelled = false;
+		const loadGeneration = ++loadGenerationRef.current;
+		const mutationAtStart = mutationGenerationRef.current;
 		getShoppingList(planId, portions)
 			.then((data) => {
-				if (cancelled) return;
+				if (cancelled || loadGeneration !== loadGenerationRef.current) return;
+				itemsRef.current = data.items;
 				setItems(data.items);
+				const responseExtras = extrasFromResponse(data);
+				const mutationDuringLoad = mutationGenerationRef.current !== mutationAtStart;
+				let extrasForReconcile: PlanExtra[] | undefined;
+				if (mutationDuringLoad) {
+					extrasForReconcile = extrasKnownRef.current ? extrasRef.current : responseExtras;
+				} else if (responseExtras === undefined) {
+					extrasForReconcile = undefined;
+					if (!extrasKnownRef.current) {
+						setExtras([]);
+					}
+				} else {
+					extrasForReconcile = responseExtras;
+					extrasKnownRef.current = true;
+					setExtras(responseExtras);
+				}
 				updateGuidedProgress(planId, (prev) =>
 					reconcileShoppingProgress(
 						prev,
-						data.items.map((item) => ({
-							key: shoppingItemKey(item),
-							qty: item.qty,
-							isPantry: item.isPantry,
-						})),
+						qtyItemsForShoppingReconcile(data.items, extrasForReconcile, prev),
 					),
 				);
 				setError(null);
+				setListReady(true);
 			})
 			.catch((err: unknown) => {
-				if (cancelled) return;
+				if (cancelled || loadGeneration !== loadGenerationRef.current) return;
 				setError(err instanceof Error ? err.message : "Something went wrong");
 			})
 			.finally(() => {
-				if (!cancelled) {
+				if (!cancelled && loadGeneration === loadGenerationRef.current) {
 					setLoading(false);
 				}
 			});
@@ -343,17 +424,55 @@ export default function ShoppingList({
 		}
 	}, [editingKey]);
 
+	useEffect(() => {
+		const failedId = pendingFailedRemoveFocusIdRef.current;
+		if (failedId == null) return;
+		if (viewMode === "shop" && shopLayout === "guided") {
+			pendingFailedRemoveFocusIdRef.current = null;
+			return;
+		}
+		if (removingExtraIds.includes(failedId)) return;
+		pendingFailedRemoveFocusIdRef.current = null;
+		extraRemoveButtonRefs.current[failedId]?.focus({ preventScroll: true });
+	}, [extraRemoveErrors, removingExtraIds, shopLayout, viewMode]);
+
+	const extraItems = useMemo(() => extras.map(extraToShoppingItem), [extras]);
+	const listItems = useMemo(() => [...items, ...extraItems], [items, extraItems]);
 	const shoppingItems = items.filter((i) => !i.isPantry);
-	const grouped = useMemo(() => groupShoppingList(items), [items]);
+	const grouped = useMemo(() => groupShoppingList(listItems), [listItems]);
 	const pantryItems = grouped.pantryItems;
 	const keyedVisible = useMemo(
-		() => toKeyedShoppingItems(items, hidePantry),
-		[items, hidePantry],
+		() => toKeyedShoppingItems(listItems, hidePantry),
+		[listItems, hidePantry],
 	);
-	const canExportCsv = !loading && !error && items.length > 0;
+	const canExportCsv = !loading && !error && (items.length > 0 || extras.length > 0);
 	const canShare = shouldUseShare();
+	const showList = listReady && !error && (items.length > 0 || extras.length > 0);
+	const guidedScreen = getGuidedScreen(keyedVisible, progress);
+	const guidedRemoveError =
+		guidedScreen.kind === "item" && guidedScreen.item.extraId != null
+			? (extraRemoveErrors[guidedScreen.item.extraId] ?? null)
+			: null;
 
-	const qtyForKey = (key: string) => items.find((item) => itemKey(item) === key)?.qty ?? null;
+	const qtyForKey = (key: string) => {
+		if (key.startsWith("extra:")) return null;
+		return itemsRef.current.find((item) => itemKey(item) === key)?.qty ?? null;
+	};
+
+	const reconcileCurrentList = (nextExtras: PlanExtra[]) => {
+		updateGuidedProgress(planId, (prev) =>
+			reconcileShoppingProgress(
+				prev,
+				qtyItemsForShoppingReconcile(itemsRef.current, nextExtras, prev),
+			),
+		);
+	};
+
+	const visibleItemsFor = (nextExtras: PlanExtra[]) =>
+		toKeyedShoppingItems(
+			[...itemsRef.current, ...nextExtras.map(extraToShoppingItem)],
+			hidePantry,
+		);
 
 	const toggleItem = (key: string) => {
 		updateGuidedProgress(planId, (prev) => {
@@ -365,7 +484,7 @@ export default function ShoppingList({
 
 	const guidedListText = () => {
 		const parts = filterPantryItems(items, hidePantry);
-		return buildPlainTextList(parts.shoppingItems, parts.pantryItems, portions);
+		return buildPlainTextList(parts.shoppingItems, parts.pantryItems, portions, extras);
 	};
 
 	const handleGuidedCopy = async () => {
@@ -399,6 +518,10 @@ export default function ShoppingList({
 	const incrementPortions = () => updatePortions(portions + 1);
 
 	const formatQty = (item: ShoppingListItem) => {
+		if (item.extraId != null) {
+			const amount = formatExtraAmount(item);
+			return amount ? `${amount} ${item.name}` : item.name;
+		}
 		const unit = item.unit ? ` ${item.unit}` : "";
 		if (item.isPantry) {
 			return `${item.name}`;
@@ -407,7 +530,7 @@ export default function ShoppingList({
 	};
 
 	const handleExportCsv = () => {
-		const csv = buildShoppingListCsv(shoppingItems, pantryItems);
+		const csv = buildShoppingListCsv(shoppingItems, extras, pantryItems);
 		const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
 		const url = URL.createObjectURL(blob);
 		const link = document.createElement("a");
@@ -423,7 +546,7 @@ export default function ShoppingList({
 	const handleCopyText = async () => {
 		const allShoppingItems = items.filter((i) => !i.isPantry);
 		const allPantryItems = items.filter((i) => i.isPantry);
-		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
+		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions, extras);
 		const copied = await copyListText(text);
 		if (!copied) console.error("Failed to copy");
 	};
@@ -431,7 +554,7 @@ export default function ShoppingList({
 	const handleShare = async () => {
 		const allShoppingItems = items.filter((i) => !i.isPantry);
 		const allPantryItems = items.filter((i) => i.isPantry);
-		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions);
+		const text = buildPlainTextList(allShoppingItems, allPantryItems, portions, extras);
 		if (navigator.share) {
 			try {
 				await navigator.share({
@@ -558,6 +681,187 @@ export default function ShoppingList({
 		}
 	};
 
+	const rememberExtraFocusOrigin = () =>
+		document.activeElement instanceof HTMLElement ? document.activeElement : null;
+
+	const shouldRestoreExtraFocus = (origin: HTMLElement | null) =>
+		!extraFocusWasTakenElsewhere(origin);
+
+	const focusNearestExtraControl = (preferredId?: number) => {
+		const tryFocus = (element: HTMLElement | null | undefined) => {
+			if (!element || !element.isConnected) return false;
+			if (element instanceof HTMLButtonElement && element.disabled) return false;
+			element.focus({ preventScroll: true });
+			return document.activeElement === element;
+		};
+		if (preferredId != null && tryFocus(extraRemoveButtonRefs.current[preferredId])) return;
+		const ids = extrasRef.current.map((extra) => extra.id);
+		const start = preferredId != null ? ids.indexOf(preferredId) : -1;
+		for (let distance = 1; distance <= ids.length; distance += 1) {
+			for (const index of [start + distance, start - distance]) {
+				if (index < 0 || index >= ids.length) continue;
+				if (tryFocus(extraRemoveButtonRefs.current[ids[index]])) return;
+			}
+		}
+		extraNameInputRef.current?.focus({ preventScroll: true });
+	};
+
+	const focusAfterExtraChange = (preferredId?: number) => {
+		queueMicrotask(() => {
+			focusNearestExtraControl(preferredId);
+		});
+	};
+
+	const handleAddExtra = async (event: React.FormEvent<HTMLFormElement>) => {
+		event.preventDefault();
+		if (addingExtraRef.current) return;
+		const submittedName = extraName;
+		const submittedAmount = extraAmount;
+		const validated = validateExtraDraft(submittedName, submittedAmount, extras);
+		if (!validated.ok) {
+			setExtraFormError(validated.error);
+			if (validated.error === EXTRA_AMOUNT_TOO_LONG_ERROR) {
+				extraAmountInputRef.current?.focus({ preventScroll: true });
+			} else {
+				extraNameInputRef.current?.focus({ preventScroll: true });
+			}
+			return;
+		}
+
+		const guidedScreen =
+			viewMode === "shop" && shopLayout === "guided"
+				? getGuidedScreen(keyedVisible, parseGuidedProgress(readGuidedProgressRaw(planId)))
+				: null;
+		const keepGuidedKey = guidedScreen?.kind === "item" ? guidedScreen.item.key : null;
+
+		extraNameEditedRef.current = false;
+		extraAmountEditedRef.current = false;
+		setExtraName("");
+		setExtraAmount("");
+		extraNameInputRef.current?.focus({ preventScroll: true });
+		addingExtraRef.current = true;
+		setAddingExtra(true);
+		setExtraFormError(null);
+		try {
+			const { extra } = await addPlanExtra(planId, {
+				name: validated.name,
+				qtyText: validated.qtyText,
+			});
+			mutationGenerationRef.current += 1;
+			extrasKnownRef.current = true;
+			const nextExtras = extrasRef.current.some((existing) => existing.id === extra.id)
+				? extrasRef.current
+				: [...extrasRef.current, extra];
+			extrasRef.current = nextExtras;
+			setExtras(nextExtras);
+			reconcileCurrentList(nextExtras);
+			if (keepGuidedKey) {
+				updateGuidedProgress(planId, (prev) => {
+					if (prev.phase === "finished" || prev.cursorKey) return prev;
+					return { ...prev, cursorKey: keepGuidedKey };
+				});
+			}
+			setLiveAnnouncement(`Added ${extra.name} to the shopping list.`);
+		} catch (err) {
+			const message = getUserFacingErrorMessage(err, "Could not add that extra.");
+			if (!extraNameEditedRef.current && !extraAmountEditedRef.current) {
+				setExtraName(submittedName);
+				setExtraAmount(submittedAmount);
+				setExtraFormError(message);
+				setLiveAnnouncement(message);
+			} else {
+				const named = `${validated.name} was not added. ${message}`;
+				setExtraFormError(named);
+				setLiveAnnouncement(named);
+			}
+		} finally {
+			addingExtraRef.current = false;
+			setAddingExtra(false);
+		}
+	};
+
+	const finishRemoveExtra = (
+		extraId: number,
+		neighbourId: number | undefined,
+		focusOrigin: HTMLElement | null,
+	) => {
+		mutationGenerationRef.current += 1;
+		const nextExtras = extrasRef.current.filter((extra) => extra.id !== extraId);
+		extrasRef.current = nextExtras;
+		setExtras(nextExtras);
+		reconcileCurrentList(nextExtras);
+		const nextVisible = visibleItemsFor(nextExtras);
+		updateGuidedProgress(planId, (prev) => {
+			if (prev.phase === "review") return prev;
+			const pending = nextVisible.some(
+				(item) => !prev.done.includes(item.key) && !prev.skipped.includes(item.key),
+			);
+			if (!pending && nextVisible.length > 0) {
+				return { ...prev, phase: "finished", cursorKey: null };
+			}
+			return prev;
+		});
+		const removed = extras.find((extra) => extra.id === extraId);
+		setLiveAnnouncement(
+			removed ? `Removed ${removed.name} from the shopping list.` : "Removed extra.",
+		);
+		setExtraRemoveErrors((prev) => {
+			if (!(extraId in prev)) return prev;
+			const next = { ...prev };
+			delete next[extraId];
+			return next;
+		});
+		const restoreFocus = shouldRestoreExtraFocus(focusOrigin);
+		if (viewMode === "shop" && shopLayout === "guided") {
+			if (restoreFocus) {
+				setGuidedFocusNonce((nonce) => nonce + 1);
+			}
+			return;
+		}
+		if (restoreFocus) {
+			focusAfterExtraChange(neighbourId);
+		}
+	};
+
+	const handleRemoveExtra = async (extraId: number) => {
+		if (removingExtraIdsRef.current.has(extraId)) return;
+		const focusOrigin = rememberExtraFocusOrigin();
+		const currentIndex = extras.findIndex((extra) => extra.id === extraId);
+		const neighbourId =
+			extras[currentIndex + 1]?.id ?? extras[currentIndex - 1]?.id ?? undefined;
+		removingExtraIdsRef.current.add(extraId);
+		setRemovingExtraIds([...removingExtraIdsRef.current]);
+		setExtraRemoveErrors((prev) => {
+			if (!(extraId in prev)) return prev;
+			const next = { ...prev };
+			delete next[extraId];
+			return next;
+		});
+		try {
+			await removePlanExtra(planId, extraId);
+			finishRemoveExtra(extraId, neighbourId, focusOrigin);
+		} catch (err) {
+			if (isMissingPlanExtraError(err)) {
+				finishRemoveExtra(extraId, neighbourId, focusOrigin);
+				return;
+			}
+			const message = getUserFacingErrorMessage(err, "Could not remove that extra.");
+			const restoreFocus = shouldRestoreExtraFocus(focusOrigin);
+			setExtraRemoveErrors((prev) => ({ ...prev, [extraId]: message }));
+			setLiveAnnouncement(message);
+			if (restoreFocus) {
+				if (viewMode === "shop" && shopLayout === "guided") {
+					setGuidedRemoveFocusNonce((nonce) => nonce + 1);
+				} else {
+					pendingFailedRemoveFocusIdRef.current = extraId;
+				}
+			}
+		} finally {
+			removingExtraIdsRef.current.delete(extraId);
+			setRemovingExtraIds([...removingExtraIdsRef.current]);
+		}
+	};
+
 	const renderSection = (title: string, sectionItems: ShoppingListItem[]) => {
 		if (sectionItems.length === 0) return null;
 
@@ -570,9 +874,9 @@ export default function ShoppingList({
 					{sectionItems.map((item) => {
 						const key = itemKey(item);
 						const isChecked = checked.has(key);
-						const needsReview = reviewKeys.has(key);
+						const needsReview = item.extraId == null && reviewKeys.has(key);
 						const ingredientId = item.ingredientId;
-						const canPin = isShopMode && isSignedIn && ingredientId !== undefined;
+						const canPin = isShopMode && isSignedIn && ingredientId !== undefined && item.extraId == null;
 						const rawChoice =
 							canPin && ingredientId !== undefined
 								? activeChoices[ingredientId]
@@ -587,6 +891,10 @@ export default function ShoppingList({
 						const isEditing = editingKey === key;
 						const isClearing = clearingKey === key;
 						const actionError = itemActionErrors[key];
+						const extraRemoveError =
+							item.extraId != null ? extraRemoveErrors[item.extraId] : undefined;
+						const extraRemoving =
+							item.extraId != null && removingExtraIds.includes(item.extraId);
 						const safeDomId = key.replace(/[^a-zA-Z0-9_-]/g, "-");
 						const urlInputId = `pin-url-${safeDomId}`;
 						const labelInputId = `pin-label-${safeDomId}`;
@@ -608,7 +916,9 @@ export default function ShoppingList({
 											className="h-4 w-4 flex-shrink-0 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 										/>
 										<span
-											className={`text-sm text-ink ${
+											className={`${
+												item.extraId != null ? "min-w-0 break-words " : ""
+											}text-sm text-ink ${
 												isChecked ? "line-through" : ""
 											}`}
 										>
@@ -617,6 +927,24 @@ export default function ShoppingList({
 									</label>
 									{needsReview && (
 										<Badge variant="accent">Needs another look</Badge>
+									)}
+									{item.extraId != null && <Badge>Extra</Badge>}
+									{item.extraId != null && (
+										<button
+											ref={(el) => {
+												extraRemoveButtonRefs.current[item.extraId!] = el;
+											}}
+											type="button"
+											onClick={() => {
+												void handleRemoveExtra(item.extraId!);
+											}}
+											disabled={extraRemoving}
+											aria-busy={extraRemoving}
+											aria-label={`Remove ${item.name}`}
+											className={`inline-flex min-h-11 min-w-11 -my-2 cursor-pointer items-center justify-center rounded px-2 text-xs text-muted underline hover:text-red-600 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent disabled:cursor-not-allowed disabled:opacity-50 ${EXTRA_FOCUS_SCROLL_CLASS}`}
+										>
+											{extraRemoving ? "Removing..." : "Remove"}
+										</button>
 									)}
 									{isShopMode && (
 										<div className="flex flex-wrap items-center gap-2">
@@ -694,6 +1022,14 @@ export default function ShoppingList({
 										className="mt-1.5 pl-7 text-xs text-red-600 dark:text-red-400"
 									>
 										{actionError}
+									</p>
+								)}
+								{extraRemoveError && (
+									<p
+										role="alert"
+										className="mt-1.5 pl-7 text-xs text-red-600 dark:text-red-400"
+									>
+										{extraRemoveError}
 									</p>
 								)}
 
@@ -784,7 +1120,7 @@ export default function ShoppingList({
 		);
 	};
 
-	const { totalItems, checkedCount } = calculateProgress(items, checked, hidePantry, itemKey);
+	const { totalItems, checkedCount } = calculateProgress(listItems, checked, hidePantry, itemKey);
 
 	return (
 		<div>
@@ -1006,11 +1342,91 @@ export default function ShoppingList({
 				</p>
 			)}
 
-			{!loading && !error && items.length === 0 && (
+			{listReady && !error && (
+				<form
+					onSubmit={(event) => {
+						void handleAddExtra(event);
+					}}
+					className="mb-6 rounded-md border border-border bg-surface p-3"
+					aria-labelledby="add-extra-heading"
+				>
+					<h2 id="add-extra-heading" className="mb-2 text-sm font-medium text-ink">
+						Add an extra
+					</h2>
+					<div className="flex flex-col gap-2 sm:flex-row sm:items-end">
+						<div className="min-w-0 flex-1">
+							<label htmlFor="extra-name" className="mb-1 block text-xs font-medium text-ink">
+								Item name
+							</label>
+							<Input
+								ref={extraNameInputRef}
+								id="extra-name"
+								type="text"
+								name="extra-name"
+								autoComplete="off"
+								className={EXTRA_FOCUS_SCROLL_CLASS}
+								value={extraName}
+								onChange={(event) => {
+									extraNameEditedRef.current = true;
+									setExtraName(event.target.value);
+								}}
+								aria-invalid={Boolean(extraFormError) && extraFormError !== EXTRA_AMOUNT_TOO_LONG_ERROR}
+								aria-describedby={
+									extraFormError && extraFormError !== EXTRA_AMOUNT_TOO_LONG_ERROR
+										? "extra-form-error"
+										: undefined
+								}
+							/>
+						</div>
+						<div className="sm:w-40">
+							<label htmlFor="extra-amount" className="mb-1 block text-xs font-medium text-ink">
+								Amount (optional)
+							</label>
+							<Input
+								ref={extraAmountInputRef}
+								id="extra-amount"
+								type="text"
+								name="extra-amount"
+								autoComplete="off"
+								className={EXTRA_FOCUS_SCROLL_CLASS}
+								value={extraAmount}
+								onChange={(event) => {
+									extraAmountEditedRef.current = true;
+									setExtraAmount(event.target.value);
+								}}
+								placeholder="e.g. 2 pints"
+								aria-invalid={extraFormError === EXTRA_AMOUNT_TOO_LONG_ERROR}
+								aria-describedby={
+									extraFormError === EXTRA_AMOUNT_TOO_LONG_ERROR ? "extra-form-error" : undefined
+								}
+							/>
+						</div>
+						<Button
+							type="submit"
+							size="sm"
+							className={`min-h-11 sm:mb-0 ${EXTRA_FOCUS_SCROLL_CLASS}`}
+							disabled={addingExtra}
+						>
+							{addingExtra ? "Adding..." : "Add"}
+						</Button>
+					</div>
+					{extraFormError && (
+						<p
+							id="extra-form-error"
+							role="alert"
+							className="mt-2 text-sm text-red-600 dark:text-red-400"
+						>
+							{extraFormError}
+						</p>
+					)}
+				</form>
+			)}
+
+			{!loading && !error && listReady && items.length === 0 && extras.length === 0 && (
 				<p className="py-4 text-sm text-muted">No ingredients found for this plan.</p>
 			)}
 
-			{!loading && !error && items.length > 0 && (
+			{showList && (
 				viewMode === "shop" && shopLayout === "guided" ? (
 					<GuidedShopping
 						items={keyedVisible}
@@ -1035,6 +1451,13 @@ export default function ShoppingList({
 						onShare={() => {
 							void handleGuidedShare();
 						}}
+						onRemoveExtra={(extraId) => {
+							void handleRemoveExtra(extraId);
+						}}
+						removingExtraIds={removingExtraIds}
+						removeError={guidedRemoveError}
+						focusNonce={guidedFocusNonce}
+						removeFocusNonce={guidedRemoveFocusNonce}
 					/>
 				) : (
 					<>
