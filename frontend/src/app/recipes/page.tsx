@@ -93,6 +93,15 @@ async function loadFallback(query: BrowseQuery): Promise<Recipe[]> {
 	return query.q ? getSearchedRecipes(query.q) : getRecipes();
 }
 
+async function hasSessionCookie(): Promise<boolean> {
+	try {
+		const { cookies } = await import("next/headers");
+		return Boolean((await cookies()).get("dd_session")?.value);
+	} catch {
+		return false;
+	}
+}
+
 export default async function RecipesPage({
 	searchParams,
 }: {
@@ -105,6 +114,8 @@ export default async function RecipesPage({
 
 	if (session === "signed-out") {
 		body = <SignInPrompt />;
+	} else if (session === "unavailable" && (await hasSessionCookie())) {
+		body = await signedInBrowse(query);
 	} else if (session === "unavailable") {
 		try {
 			await getBrowseRecipes(query);
