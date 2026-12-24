@@ -708,11 +708,7 @@ export default function ShoppingList({
 
 	const focusAfterExtraChange = (preferredId?: number) => {
 		queueMicrotask(() => {
-			if (preferredId != null) {
-				focusNearestExtraControl(preferredId);
-				return;
-			}
-			extraNameInputRef.current?.focus({ preventScroll: true });
+			focusNearestExtraControl(preferredId);
 		});
 	};
 
@@ -738,9 +734,11 @@ export default function ShoppingList({
 				: null;
 		const keepGuidedKey = guidedScreen?.kind === "item" ? guidedScreen.item.key : null;
 
-		const focusOrigin = rememberExtraFocusOrigin();
 		extraNameEditedRef.current = false;
 		extraAmountEditedRef.current = false;
+		setExtraName("");
+		setExtraAmount("");
+		extraNameInputRef.current?.focus({ preventScroll: true });
 		addingExtraRef.current = true;
 		setAddingExtra(true);
 		setExtraFormError(null);
@@ -763,16 +761,18 @@ export default function ShoppingList({
 					return { ...prev, cursorKey: keepGuidedKey };
 				});
 			}
-			if (!extraNameEditedRef.current) setExtraName("");
-			if (!extraAmountEditedRef.current) setExtraAmount("");
 			setLiveAnnouncement(`Added ${extra.name} to the shopping list.`);
-			if (shouldRestoreExtraFocus(focusOrigin)) {
-				focusAfterExtraChange();
-			}
 		} catch (err) {
-			setExtraFormError(getUserFacingErrorMessage(err, "Could not add that extra."));
-			if (shouldRestoreExtraFocus(focusOrigin)) {
-				extraNameInputRef.current?.focus({ preventScroll: true });
+			const message = getUserFacingErrorMessage(err, "Could not add that extra.");
+			if (!extraNameEditedRef.current && !extraAmountEditedRef.current) {
+				setExtraName(submittedName);
+				setExtraAmount(submittedAmount);
+				setExtraFormError(message);
+				setLiveAnnouncement(message);
+			} else {
+				const named = `${validated.name} was not added. ${message}`;
+				setExtraFormError(named);
+				setLiveAnnouncement(named);
 			}
 		} finally {
 			addingExtraRef.current = false;
@@ -916,7 +916,9 @@ export default function ShoppingList({
 											className="h-4 w-4 flex-shrink-0 rounded border-border accent-accent focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent"
 										/>
 										<span
-											className={`min-w-0 break-words text-sm text-ink ${
+											className={`${
+												item.extraId != null ? "min-w-0 break-words " : ""
+											}text-sm text-ink ${
 												isChecked ? "line-through" : ""
 											}`}
 										>

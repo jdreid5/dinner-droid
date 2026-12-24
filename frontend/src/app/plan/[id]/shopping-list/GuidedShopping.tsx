@@ -67,6 +67,7 @@ export default function GuidedShopping({
 	const headingRef = useRef<HTMLHeadingElement>(null);
 	const removeButtonRef = useRef<HTMLButtonElement>(null);
 	const focusedRemoveNonceRef = useRef(removeFocusNonce);
+	const focusedHeadingNonceRef = useRef(focusNonce);
 	const [focusGeneration, setFocusGeneration] = useState(0);
 	const screen = getGuidedScreen(items, progress);
 
@@ -76,8 +77,9 @@ export default function GuidedShopping({
 	}, [focusGeneration]);
 
 	useEffect(() => {
-		if (focusNonce === 0) return;
+		if (focusNonce === 0 || focusedHeadingNonceRef.current === focusNonce) return;
 		headingRef.current?.focus({ preventScroll: true });
+		focusedHeadingNonceRef.current = focusNonce;
 	}, [focusNonce]);
 
 	useEffect(() => {
