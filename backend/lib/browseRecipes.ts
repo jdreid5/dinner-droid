@@ -1,9 +1,11 @@
 import type { PrismaClient } from "../generated/prisma/client";
 import {
+	findRandomVisibleRecipes,
 	visibleRecipeWhere,
 	type RecipeViewer,
 } from "./recipeVisibility";
 import {
+	BROWSE_RANDOM_SIZE,
 	EMPTY_BROWSE_RESULT,
 	paginateBrowseRecipes,
 	parseBrowseQuery,
@@ -54,6 +56,42 @@ export async function browseRecipes(
 	if (!viewer) return EMPTY_BROWSE_RESULT;
 
 	const query = parseBrowseQuery(rawQuery);
+	if (query.sort === "random") {
+		const [picked, total] = await Promise.all([
+			findRandomVisibleRecipes(prisma, BROWSE_RANDOM_SIZE, viewer, allowlist),
+			prisma.recipe.count({ where: visibleRecipeWhere(viewer, allowlist) }),
+		]);
+		const ids = picked.map((recipe) => recipe.id);
+		const rows =
+			ids.length === 0
+				? []
+				: await prisma.recipe.findMany({
+						where: {
+							AND: [visibleRecipeWhere(viewer, allowlist), { id: { in: ids } }],
+						},
+						select: {
+							id: true,
+							title: true,
+							imageUrl: true,
+							cookMinutes: true,
+							calories: true,
+							protein: true,
+							createdAt: true,
+						},
+					});
+		const byId = new Map(rows.map((recipe) => [recipe.id, recipe]));
+		return {
+			items: ids
+				.map((id) => byId.get(id))
+				.filter((recipe): recipe is BrowseRecipeRow => recipe !== undefined)
+				.map(toBrowseCard),
+			total,
+			missingCount: 0,
+			page: 1,
+			pageSize: BROWSE_RANDOM_SIZE,
+		};
+	}
+
 	const visible = await loadVisibleBrowseRecipes(prisma, viewer, allowlist, query.fav);
 
 	let candidates = visible;

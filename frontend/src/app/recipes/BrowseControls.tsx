@@ -4,6 +4,7 @@ import { Select } from "@/app/components/ui";
 import {
 	BROWSE_KCAL_LIMITS,
 	BROWSE_TIME_LIMITS,
+	defaultBrowseSort,
 	hasActiveBrowseFilters,
 	type BrowseQuery,
 	type BrowseSort,
@@ -17,6 +18,16 @@ type BrowseControlsProps = {
 };
 
 const selectClass = "min-h-11 !px-2 !pr-6";
+
+function withFilterChange(patch: Partial<BrowseQuery>): BrowseQuery {
+	const current = readBrowseQuery();
+	const next = { ...current, ...patch, page: 1 };
+	if (!current.sortPinned) {
+		next.sort = defaultBrowseSort(next.q, hasActiveBrowseFilters(next));
+		next.sortPinned = false;
+	}
+	return next;
+}
 
 export default function BrowseControls({ query, onChange, onClearFilters }: BrowseControlsProps) {
 	const searching = query.q.length > 0;
@@ -33,11 +44,11 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 						value={query.time ?? ""}
 						onChange={(event) => {
 							const value = event.target.value;
-							onChange({
-								...readBrowseQuery(),
-								time: value === "20" || value === "30" || value === "45" ? (Number(value) as 20 | 30 | 45) : null,
-								page: 1,
-							});
+							onChange(
+								withFilterChange({
+									time: value === "20" || value === "30" || value === "45" ? (Number(value) as 20 | 30 | 45) : null,
+								}),
+							);
 						}}
 					>
 						<option value="">Any</option>
@@ -56,14 +67,14 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 						value={query.kcal ?? ""}
 						onChange={(event) => {
 							const value = event.target.value;
-							onChange({
-								...readBrowseQuery(),
-								kcal:
-									value === "500" || value === "650" || value === "800"
-										? (Number(value) as 500 | 650 | 800)
-										: null,
-								page: 1,
-							});
+							onChange(
+								withFilterChange({
+									kcal:
+										value === "500" || value === "650" || value === "800"
+											? (Number(value) as 500 | 650 | 800)
+											: null,
+								}),
+							);
 						}}
 					>
 						<option value="">Any</option>
@@ -84,10 +95,12 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 							onChange({
 								...readBrowseQuery(),
 								sort: event.target.value as BrowseSort,
+								sortPinned: true,
 								page: 1,
 							});
 						}}
 					>
+						{!searching && !filtersOn && <option value="random">Random</option>}
 						{searching && <option value="relevance">Best match</option>}
 						<option value="newest">Newest</option>
 						<option value="quickest">Quickest</option>
@@ -108,7 +121,7 @@ export default function BrowseControls({ query, onChange, onClearFilters }: Brow
 						}`}
 						onClick={() => {
 							const current = readBrowseQuery();
-							onChange({ ...current, fav: !current.fav, page: 1 });
+							onChange(withFilterChange({ fav: !current.fav }));
 						}}
 					>
 						Favourites only

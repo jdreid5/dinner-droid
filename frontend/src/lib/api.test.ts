@@ -446,7 +446,7 @@ const emptyBrowseQuery = {
 	time: null,
 	kcal: null,
 	fav: false,
-	sort: "newest" as const,
+	sort: "random" as const,
 	page: 1,
 };
 

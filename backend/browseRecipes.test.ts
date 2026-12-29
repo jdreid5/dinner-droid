@@ -204,11 +204,49 @@ describe("GET /api/browse-recipes", () => {
 		});
 	});
 
+	it("returns at most 16 random visible recipes and ignores page", async () => {
+		const first = await request(app).get("/api/browse-recipes").set("Cookie", ownerCookie);
+		const paged = await request(app).get("/api/browse-recipes?page=2").set("Cookie", ownerCookie);
+		expect(first.status).toBe(200);
+		expect(first.body.items.length).toBeLessThanOrEqual(16);
+		expect(first.body.items.length).toBe(16);
+		expect(first.body.page).toBe(1);
+		expect(first.body.pageSize).toBe(16);
+		expect(first.body.total).toBe(ownerRecipeIds.length);
+		expect(paged.body.page).toBe(1);
+		expect(paged.body.pageSize).toBe(16);
+		const ownerIds = new Set(ownerRecipeIds);
+		for (const item of first.body.items as { id: number; title: string }[]) {
+			expect(ownerIds.has(item.id)).toBe(true);
+			expect(Object.keys(item).sort()).toEqual(["calories", "cookMinutes", "id", "imageUrl", "protein", "title"]);
+		}
+		expect(JSON.stringify(first.body)).not.toContain("Other private");
+		expect(JSON.stringify(first.body)).not.toContain("Hidden pasta");
+		expect(JSON.stringify(first.body)).not.toContain("Builtin roast");
+	});
+
+	it("returns nothing for the default view when signed out", async () => {
+		const res = await request(app).get("/api/browse-recipes");
+		expect(res.status).toBe(200);
+		expect(res.body.items).toEqual([]);
+		expect(res.body.total).toBe(0);
+	});
+
+	it("switches to newest pages when a filter is on and no sort is chosen", async () => {
+		const res = await request(app).get("/api/browse-recipes?time=30").set("Cookie", ownerCookie);
+		expect(res.body.pageSize).toBe(24);
+		expect(res.body.items.length).toBeGreaterThan(0);
+		const newest = await request(app).get("/api/browse-recipes?time=30&sort=newest").set("Cookie", ownerCookie);
+		expect(res.body.items.map((item: { id: number }) => item.id)).toEqual(
+			newest.body.items.map((item: { id: number }) => item.id),
+		);
+	});
+
 	it("pages 60 visible recipes 24 at a time in a stable newest order", async () => {
-		const page1 = await request(app).get("/api/browse-recipes").set("Cookie", ownerCookie);
-		const page2 = await request(app).get("/api/browse-recipes?page=2").set("Cookie", ownerCookie);
-		const page3 = await request(app).get("/api/browse-recipes?page=3").set("Cookie", ownerCookie);
-		const again = await request(app).get("/api/browse-recipes").set("Cookie", ownerCookie);
+		const page1 = await request(app).get("/api/browse-recipes?sort=newest").set("Cookie", ownerCookie);
+		const page2 = await request(app).get("/api/browse-recipes?sort=newest&page=2").set("Cookie", ownerCookie);
+		const page3 = await request(app).get("/api/browse-recipes?sort=newest&page=3").set("Cookie", ownerCookie);
+		const again = await request(app).get("/api/browse-recipes?sort=newest").set("Cookie", ownerCookie);
 
 		expect(page1.body.total).toBe(ownerRecipeIds.length);
 		expect(page1.body.items).toHaveLength(24);
@@ -392,7 +430,7 @@ describe("GET /api/browse-recipes", () => {
 	});
 
 	it("puts the higher id first when newest recipes share a created time", async () => {
-		const res = await request(app).get("/api/browse-recipes").set("Cookie", ownerCookie);
+		const res = await request(app).get("/api/browse-recipes?sort=newest").set("Cookie", ownerCookie);
 		const ids = res.body.items.map((item: { id: number }) => item.id);
 		expect(ids.indexOf(tieB)).toBeGreaterThanOrEqual(0);
 		expect(ids.indexOf(tieB)).toBeLessThan(ids.indexOf(tieA));
@@ -417,7 +455,7 @@ describe("GET /api/browse-recipes", () => {
 	});
 
 	it("clamps a page past the end and ignores malformed query values", async () => {
-		const last = await request(app).get("/api/browse-recipes?page=999").set("Cookie", ownerCookie);
+		const last = await request(app).get("/api/browse-recipes?sort=newest&page=999").set("Cookie", ownerCookie);
 		expect(last.body.page).toBe(Math.ceil(last.body.total / 24));
 		const junk = await request(app)
 			.get("/api/browse-recipes?time=12&time=30&kcal=nope&fav=2&sort=random&page=-3&q=a&q=b")
@@ -430,7 +468,7 @@ describe("GET /api/browse-recipes", () => {
 	it("keeps two users and an allowlisted account isolated, including missing-data counts", async () => {
 		const owner = await request(app).get("/api/browse-recipes?kcal=800").set("Cookie", ownerCookie);
 		const other = await request(app).get("/api/browse-recipes?kcal=800").set("Cookie", otherCookie);
-		const allow = await request(app).get("/api/browse-recipes").set("Cookie", allowCookie);
+		const allow = await request(app).get("/api/browse-recipes?sort=newest").set("Cookie", allowCookie);
 		expect(JSON.stringify(owner.body)).not.toContain("Other private");
 		expect(JSON.stringify(owner.body)).not.toContain("Hidden pasta");
 		expect(JSON.stringify(owner.body)).not.toContain("Builtin roast");
@@ -442,7 +480,7 @@ describe("GET /api/browse-recipes", () => {
 		await prisma.recipe.create({
 			data: { title: "Brand new owner recipe", ownerId, cookMinutes: 15, calories: 410 },
 		});
-		const otherAfter = await request(app).get("/api/browse-recipes").set("Cookie", otherCookie);
+		const otherAfter = await request(app).get("/api/browse-recipes?sort=newest").set("Cookie", otherCookie);
 		expect(otherAfter.body.total).toBe(other.body.total);
 		expect(JSON.stringify(otherAfter.body)).not.toContain("Brand new owner recipe");
 	});

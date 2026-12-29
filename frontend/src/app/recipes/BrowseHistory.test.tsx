@@ -136,6 +136,19 @@ describe("Browse history", () => {
 		resetBrowseNavigationForTests();
 	});
 
+	it("uses newest for a filter and returns to random when that filter is cleared", async () => {
+		const user = userEvent.setup();
+		await renderBrowse();
+		expect(screen.getByLabelText("Sort recipes")).toHaveValue("random");
+		await user.selectOptions(screen.getByLabelText("Cook time"), "30");
+		await waitFor(() => expect(window.location.search).toBe("?time=30"));
+		expect(screen.getByLabelText("Sort recipes")).toHaveValue("newest");
+		expect(screen.queryByRole("option", { name: "Random" })).not.toBeInTheDocument();
+		await user.click(screen.getByRole("button", { name: "Clear filters" }));
+		await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/recipes"));
+		expect(screen.getByLabelText("Sort recipes")).toHaveValue("random");
+	});
+
 	it("clears a search without restoring a filter that was turned on and off", async () => {
 		const user = userEvent.setup();
 		await renderBrowse();
@@ -156,7 +169,7 @@ describe("Browse history", () => {
 		await renderBrowse();
 		await user.type(screen.getByRole("searchbox", { name: "Search recipes" }), "pasta");
 		await waitFor(() => expect(window.location.search).toContain("q=pasta"));
-		await user.click(screen.getByRole("link", { name: "Next" }));
+		await user.click(await screen.findByRole("link", { name: "Next" }));
 		await waitFor(() => expect(window.location.search).toBe("?q=pasta&page=2"));
 		await user.clear(screen.getByRole("searchbox", { name: "Search recipes" }));
 		await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/recipes"), { timeout: 500 });

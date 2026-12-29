@@ -179,7 +179,7 @@ function BrowseHarness() {
 	);
 }
 
-async function renderBrowse(path = "/recipes") {
+async function renderBrowse(path = "/recipes?sort=newest") {
 	window.history.replaceState({}, "", path);
 	vi.mocked(getMe).mockResolvedValue({ user: { id: 1, email: "cook@example.com", name: "Cook" } });
 	vi.mocked(getBrowseRecipes).mockImplementation(async () => {
@@ -241,11 +241,11 @@ describe("Browse delayed navigation", () => {
 		await renderBrowse();
 		await user.selectOptions(screen.getByLabelText("Cook time"), "45");
 		await user.click(screen.getByRole("link", { name: "Next" }));
-		await waitFor(() => expect(window.location.search).toBe("?page=2"));
+		await waitFor(() => expect(window.location.search).toBe("?sort=newest&page=2"));
 		await waitFor(() => expect(screen.getByText("Page 2 stew")).toBeInTheDocument());
 		expect(screen.getByLabelText("Cook time")).toHaveValue("");
 		await user.selectOptions(screen.getByLabelText("Calories per portion"), "500");
-		await waitFor(() => expect(window.location.search).toBe("?kcal=500"));
+		await waitFor(() => expect(window.location.search).toBe("?kcal=500&sort=newest"));
 		expect(window.location.search).not.toContain("time=45");
 	});
 
@@ -304,7 +304,7 @@ describe("Browse delayed navigation", () => {
 
 	it("adds a history entry when a filter changes", async () => {
 		const user = userEvent.setup();
-		await renderBrowse();
+		await renderBrowse("/recipes");
 		const before = window.history.length;
 		await user.selectOptions(screen.getByLabelText("Cook time"), "30");
 		await waitFor(() => expect(window.location.search).toBe("?time=30"));
@@ -415,7 +415,7 @@ describe("Browse delayed navigation", () => {
 
 	it("moves focus to the count when Previous becomes plain text", async () => {
 		const user = userEvent.setup();
-		await renderBrowse("/recipes?page=2");
+		await renderBrowse("/recipes?sort=newest&page=2");
 		screen.getByRole("link", { name: "Previous" }).focus();
 		await user.keyboard("{Enter}");
 		await waitFor(() => expect(screen.getByText("Page 1 stew")).toBeInTheDocument());
@@ -447,21 +447,21 @@ describe("Browse delayed navigation", () => {
 	});
 
 	it("does not leave Updating after a modified click on a page link", async () => {
-		await renderBrowse("/recipes");
+		await renderBrowse("/recipes?sort=newest");
 		const next = screen.getByRole("link", { name: "Next" });
 		next.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
-		expect(window.location.search).toBe("");
+		expect(window.location.search).toBe("?sort=newest");
 		expect(screen.getByText("Page 1 stew")).toBeInTheDocument();
 		expect(screen.queryByText("Updating")).not.toBeInTheDocument();
 		await new Promise((resolve) => setTimeout(resolve, 1000));
-		expect(window.location.search).toBe("");
+		expect(window.location.search).toBe("?sort=newest");
 		expect(screen.queryByText("Updating")).not.toBeInTheDocument();
 	});
 
 	it("shows Updating after Back until the previous page is on screen", async () => {
-		window.history.replaceState({}, "", "/recipes");
-		window.history.pushState({}, "", "/recipes?page=2");
-		await renderBrowse("/recipes?page=2");
+		window.history.replaceState({}, "", "/recipes?sort=newest");
+		window.history.pushState({}, "", "/recipes?sort=newest&page=2");
+		await renderBrowse("/recipes?sort=newest&page=2");
 		let releaseLoad: (() => void) | undefined;
 		vi.mocked(getBrowseRecipes).mockImplementation(
 			() =>
@@ -481,7 +481,7 @@ describe("Browse delayed navigation", () => {
 
 	it("moves focus to the count when Next becomes plain text", async () => {
 		const user = userEvent.setup();
-		await renderBrowse("/recipes?page=2");
+		await renderBrowse("/recipes?sort=newest&page=2");
 		screen.getByRole("link", { name: "Next" }).focus();
 		await user.keyboard("{Enter}");
 		await waitFor(() => expect(screen.getByText("Page 3 stew")).toBeInTheDocument());

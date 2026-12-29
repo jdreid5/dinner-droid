@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { Input } from "@/app/components/ui";
-import { defaultBrowseSort, parseBrowseSearchParams } from "@/lib/browseQuery";
+import { defaultBrowseSort, hasActiveBrowseFilters, parseBrowseSearchParams } from "@/lib/browseQuery";
 import {
 	browseAddressEpoch,
 	markBrowseSearchSynced,
@@ -62,10 +62,15 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 			const latest = readBrowseQuery();
 			const params = new URLSearchParams(readBrowseSearch().replace(/^\?/, ""));
 			let sort = latest.sort;
+			let sortPinned = Boolean(latest.sortPinned);
 			if (searchTerm === "") {
-				if (sort === "relevance") sort = defaultBrowseSort("");
+				if (sort === "relevance" || !params.has("sort")) {
+					sort = defaultBrowseSort("", hasActiveBrowseFilters(latest));
+					sortPinned = false;
+				}
 			} else if (latest.q === "" && !params.has("sort")) {
 				sort = defaultBrowseSort(searchTerm);
+				sortPinned = false;
 			}
 
 			const next = {
@@ -73,6 +78,7 @@ export default function SearchBar({ onDraftChange }: { onDraftChange?: (value: s
 				q: searchTerm,
 				page: 1,
 				sort,
+				sortPinned,
 			};
 
 			if (pendingQuery.current === searchTerm) return;

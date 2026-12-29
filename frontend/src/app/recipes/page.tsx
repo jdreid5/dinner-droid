@@ -36,8 +36,18 @@ function toRecipe(card: BrowseRecipeCard | Recipe): Recipe {
 	};
 }
 
-function countLabel(total: number, page: number, pageSize: number, itemCount: number): string {
+function countLabel(
+	total: number,
+	page: number,
+	pageSize: number,
+	itemCount: number,
+	sort: BrowseQuery["sort"],
+): string {
 	if (total === 0) return "0 recipes";
+	if (sort === "random") {
+		if (total <= itemCount) return total === 1 ? "1 recipe" : `${total} recipes`;
+		return `Showing ${itemCount} random recipes out of ${total}`;
+	}
 	const noun = total === 1 ? "recipe" : "recipes";
 	if (total <= pageSize) return `${total} ${noun}`;
 	const start = (page - 1) * pageSize + 1;
@@ -224,7 +234,7 @@ function renderSignedInBrowse(query: BrowseQuery, loaded: SignedInBrowseLoad, se
 			: status === "search-error"
 				? "Search isn't working right now"
 				: status === "ready" && result && !catalogEmpty
-					? countLabel(result.total, result.page, result.pageSize, result.items.length)
+					? countLabel(result.total, result.page, result.pageSize, result.items.length, query.sort)
 					: "";
 
 	return (
@@ -293,7 +303,7 @@ function renderSignedInBrowse(query: BrowseQuery, loaded: SignedInBrowseLoad, se
 								</p>
 							</div>
 						)}
-						{result.total > result.pageSize && (
+						{query.sort !== "random" && result.total > result.pageSize && (
 							<nav
 								className="flex items-center justify-center gap-4"
 								aria-label="Recipe pages"

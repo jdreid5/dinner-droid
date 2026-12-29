@@ -135,6 +135,21 @@ describe("recipes page", () => {
 		expect(screen.queryByText("Sign in to see your recipes")).not.toBeInTheDocument();
 	});
 
+	it("shows a random sample without page links on the default view", async () => {
+		vi.mocked(getBrowseRecipes).mockResolvedValue({
+			items: [recipe(1, "Stew"), recipe(2, "Soup")],
+			total: 60,
+			missingCount: 0,
+			page: 1,
+			pageSize: 16,
+		});
+		await renderPage();
+		expect(screen.getByText("Showing 2 random recipes out of 60")).toBeInTheDocument();
+		expect(screen.queryByRole("link", { name: "Next" })).not.toBeInTheDocument();
+		expect(screen.getByLabelText("Sort recipes")).toHaveValue("random");
+		expect(getBrowseRecipes).toHaveBeenCalledWith(expect.objectContaining({ sort: "random" }));
+	});
+
 	it("shows the count, calories, and pages from the browse endpoint", async () => {
 		vi.mocked(getBrowseRecipes).mockResolvedValue({
 			items: [recipe(1, "Stew")],
@@ -143,10 +158,10 @@ describe("recipes page", () => {
 			page: 1,
 			pageSize: 24,
 		});
-		await renderPage();
+		await renderPage("sort=newest");
 		expect(screen.getByText("60 recipes, showing 1")).toBeInTheDocument();
 		expect(screen.getByText("Stew 520 kcal")).toBeInTheDocument();
-		expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute("href", "/recipes?page=2");
+		expect(screen.getByRole("link", { name: "Next" })).toHaveAttribute("href", "/recipes?sort=newest&page=2");
 		expect(getBrowseRecipes).toHaveBeenCalledTimes(1);
 	});
 
@@ -158,7 +173,7 @@ describe("recipes page", () => {
 			page: 3,
 			pageSize: 24,
 		});
-		await renderPage("page=3");
+		await renderPage("sort=newest&page=3");
 		expect(screen.getByText("49 recipes, showing 49")).toBeInTheDocument();
 		expect(screen.queryByText("49 recipes, showing 49 to 49")).not.toBeInTheDocument();
 	});

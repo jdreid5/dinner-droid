@@ -13,8 +13,18 @@ describe("parseBrowseSearchParams", () => {
 			kcal: null,
 			fav: true,
 			sort: "newest",
+			sortPinned: false,
 			page: 1,
 		});
+	});
+
+	it("defaults to random, and to newest when a filter is on", () => {
+		expect(parseBrowseSearchParams(new URLSearchParams())).toMatchObject({ sort: "random", page: 1 });
+		expect(parseBrowseSearchParams(new URLSearchParams("page=3"))).toMatchObject({ sort: "random", page: 1 });
+		expect(parseBrowseSearchParams(new URLSearchParams("time=30"))).toMatchObject({ sort: "newest" });
+		expect(browseHref("/recipes", parseBrowseSearchParams(new URLSearchParams("sort=newest")))).toBe(
+			"/recipes?sort=newest",
+		);
 	});
 
 	it("omits defaults from the address", () => {
@@ -24,7 +34,7 @@ describe("parseBrowseSearchParams", () => {
 				time: null,
 				kcal: null,
 				fav: false,
-				sort: "newest",
+				sort: "random",
 				page: 1,
 			}),
 		).toBe("/recipes");

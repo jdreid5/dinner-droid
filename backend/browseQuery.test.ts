@@ -20,8 +20,9 @@ function recipe(partial: Partial<BrowseRecipeRow> & Pick<BrowseRecipeRow, "id" |
 }
 
 describe("parseBrowseQuery", () => {
-	it("uses newest without a search and relevance with a search", () => {
-		expect(parseBrowseQuery({}).sort).toBe("newest");
+	it("uses random without a search or filter, newest with a filter, and relevance with a search", () => {
+		expect(parseBrowseQuery({}).sort).toBe("random");
+		expect(parseBrowseQuery({ time: "30" }).sort).toBe("newest");
 		expect(parseBrowseQuery({ q: "pasta" }).sort).toBe("relevance");
 	});
 
@@ -40,13 +41,20 @@ describe("parseBrowseQuery", () => {
 			time: null,
 			kcal: null,
 			fav: false,
-			sort: "newest",
+			sort: "random",
 			page: 1,
 		});
 	});
 
 	it("falls back from relevance when the search is empty", () => {
-		expect(parseBrowseQuery({ sort: "relevance" }).sort).toBe("newest");
+		expect(parseBrowseQuery({ sort: "relevance" }).sort).toBe("random");
+		expect(parseBrowseQuery({ sort: "relevance", time: "30" }).sort).toBe("newest");
+	});
+
+	it("ignores page on the random view and rejects random while searching or filtering", () => {
+		expect(parseBrowseQuery({ page: "2" })).toMatchObject({ sort: "random", page: 1 });
+		expect(parseBrowseQuery({ sort: "random", q: "pasta" }).sort).toBe("relevance");
+		expect(parseBrowseQuery({ sort: "random", fav: "1" }).sort).toBe("newest");
 	});
 });
 

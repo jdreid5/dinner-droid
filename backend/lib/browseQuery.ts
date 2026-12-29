@@ -1,8 +1,9 @@
 export const BROWSE_PAGE_SIZE = 24;
+export const BROWSE_RANDOM_SIZE = 16;
 
 export const BROWSE_TIME_LIMITS = [20, 30, 45] as const;
 export const BROWSE_KCAL_LIMITS = [500, 650, 800] as const;
-export const BROWSE_SORTS = ["newest", "quickest", "calories", "protein", "relevance"] as const;
+export const BROWSE_SORTS = ["random", "newest", "quickest", "calories", "protein", "relevance"] as const;
 
 export type BrowseTimeLimit = (typeof BROWSE_TIME_LIMITS)[number];
 export type BrowseKcalLimit = (typeof BROWSE_KCAL_LIMITS)[number];
@@ -74,12 +75,19 @@ function parsePage(raw: unknown): number {
 	return parsed;
 }
 
-function parseSort(raw: unknown, hasSearch: boolean): BrowseSort {
+export function defaultBrowseSort(hasSearch: boolean, hasFilter: boolean): BrowseSort {
+	if (hasSearch) return "relevance";
+	if (hasFilter) return "newest";
+	return "random";
+}
+
+function parseSort(raw: unknown, hasSearch: boolean, hasFilter: boolean): BrowseSort {
 	const value = firstQueryValue(raw)?.trim();
-	const fallback: BrowseSort = hasSearch ? "relevance" : "newest";
+	const fallback = defaultBrowseSort(hasSearch, hasFilter);
 	if (!value) return fallback;
 	if (!(BROWSE_SORTS as readonly string[]).includes(value)) return fallback;
-	if (value === "relevance" && !hasSearch) return "newest";
+	if (value === "relevance" && !hasSearch) return fallback;
+	if (value === "random" && (hasSearch || hasFilter)) return fallback;
 	return value as BrowseSort;
 }
 
@@ -92,13 +100,17 @@ export function parseBrowseQuery(query: {
 	page?: unknown;
 }): BrowseQuery {
 	const q = firstQueryValue(query.q)?.trim() ?? "";
+	const time = parseAllowedInt(query.time, BROWSE_TIME_LIMITS);
+	const kcal = parseAllowedInt(query.kcal, BROWSE_KCAL_LIMITS);
+	const fav = firstQueryValue(query.fav) === "1";
+	const sort = parseSort(query.sort, q.length > 0, time !== null || kcal !== null || fav);
 	return {
 		q,
-		time: parseAllowedInt(query.time, BROWSE_TIME_LIMITS),
-		kcal: parseAllowedInt(query.kcal, BROWSE_KCAL_LIMITS),
-		fav: firstQueryValue(query.fav) === "1",
-		sort: parseSort(query.sort, q.length > 0),
-		page: parsePage(query.page),
+		time,
+		kcal,
+		fav,
+		sort,
+		page: sort === "random" ? 1 : parsePage(query.page),
 	};
 }
 

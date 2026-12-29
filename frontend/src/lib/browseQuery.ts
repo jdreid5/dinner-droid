@@ -1,6 +1,6 @@
 export const BROWSE_TIME_LIMITS = [20, 30, 45] as const;
 export const BROWSE_KCAL_LIMITS = [500, 650, 800] as const;
-export const BROWSE_SORTS = ["newest", "quickest", "calories", "protein", "relevance"] as const;
+export const BROWSE_SORTS = ["random", "newest", "quickest", "calories", "protein", "relevance"] as const;
 
 export type BrowseTimeLimit = (typeof BROWSE_TIME_LIMITS)[number];
 export type BrowseKcalLimit = (typeof BROWSE_KCAL_LIMITS)[number];
@@ -12,6 +12,7 @@ export type BrowseQuery = {
 	kcal: BrowseKcalLimit | null;
 	fav: boolean;
 	sort: BrowseSort;
+	sortPinned?: boolean;
 	page: number;
 };
 
@@ -55,13 +56,24 @@ function parsePage(raw: SearchParamValue): number {
 	return parsed;
 }
 
-function parseSort(raw: SearchParamValue, hasSearch: boolean): BrowseSort {
+export function defaultBrowseSort(q: string, filtersOn = false): BrowseSort {
+	if (q) return "relevance";
+	if (filtersOn) return "newest";
+	return "random";
+}
+
+function parseSort(raw: SearchParamValue, hasSearch: boolean, hasFilter: boolean): BrowseSort {
 	const value = firstParam(raw)?.trim();
-	const fallback: BrowseSort = hasSearch ? "relevance" : "newest";
+	const fallback = defaultBrowseSort(hasSearch ? "q" : "", hasFilter);
 	if (!value) return fallback;
 	if (!(BROWSE_SORTS as readonly string[]).includes(value)) return fallback;
-	if (value === "relevance" && !hasSearch) return "newest";
+	if (value === "relevance" && !hasSearch) return fallback;
+	if (value === "random" && (hasSearch || hasFilter)) return fallback;
 	return value as BrowseSort;
+}
+
+function sortWasPinned(raw: SearchParamValue, sort: BrowseSort): boolean {
+	return firstParam(raw)?.trim() === sort;
 }
 
 type ReadableSearchParams = {
@@ -91,13 +103,18 @@ export function parseBrowseSearchParams(
 	};
 
 	const q = firstParam(read("q"))?.trim() ?? "";
+	const time = parseAllowedInt(read("time"), BROWSE_TIME_LIMITS);
+	const kcal = parseAllowedInt(read("kcal"), BROWSE_KCAL_LIMITS);
+	const fav = firstParam(read("fav")) === "1";
+	const sort = parseSort(read("sort"), q.length > 0, time !== null || kcal !== null || fav);
 	return {
 		q,
-		time: parseAllowedInt(read("time"), BROWSE_TIME_LIMITS),
-		kcal: parseAllowedInt(read("kcal"), BROWSE_KCAL_LIMITS),
-		fav: firstParam(read("fav")) === "1",
-		sort: parseSort(read("sort"), q.length > 0),
-		page: parsePage(read("page")),
+		time,
+		kcal,
+		fav,
+		sort,
+		sortPinned: sortWasPinned(read("sort"), sort),
+		page: sort === "random" ? 1 : parsePage(read("page")),
 	};
 }
 
@@ -107,9 +124,11 @@ export function browseQueryToSearchParams(query: BrowseQuery): URLSearchParams {
 	if (query.time !== null) params.set("time", String(query.time));
 	if (query.kcal !== null) params.set("kcal", String(query.kcal));
 	if (query.fav) params.set("fav", "1");
-	const defaultSort: BrowseSort = query.q ? "relevance" : "newest";
-	if (query.sort !== defaultSort) params.set("sort", query.sort);
-	if (query.page > 1) params.set("page", String(query.page));
+	const defaultSort = defaultBrowseSort(query.q, hasActiveBrowseFilters(query));
+	if (query.sort !== "random" && (query.sortPinned || query.sort !== defaultSort)) {
+		params.set("sort", query.sort);
+	}
+	if (query.sort !== "random" && query.page > 1) params.set("page", String(query.page));
 	return params;
 }
 
@@ -119,13 +138,12 @@ export function browseHref(pathname: string, query: BrowseQuery): string {
 }
 
 export function browseApiSearch(query: BrowseQuery): string {
-	return browseQueryToSearchParams(query).toString();
+	const params = browseQueryToSearchParams(query);
+	if (query.sort !== "random") params.set("sort", query.sort);
+	return params.toString();
 }
 
 export function hasActiveBrowseFilters(query: BrowseQuery): boolean {
 	return query.time !== null || query.kcal !== null || query.fav;
 }
 
-export function defaultBrowseSort(q: string): BrowseSort {
-	return q ? "relevance" : "newest";
-}
