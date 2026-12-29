@@ -401,6 +401,16 @@ describe("Browse delayed navigation", () => {
 		expect(document.querySelector("[aria-live='polite']")).toHaveFocus();
 	});
 
+	it("returns to Random from the no-match Clear filters button when sort was not chosen", async () => {
+		const user = userEvent.setup();
+		await renderBrowse("/recipes?time=20");
+		expect(screen.getByText("No recipes match these filters")).toBeInTheDocument();
+		const clearButtons = screen.getAllByRole("button", { name: "Clear filters" });
+		await user.click(clearButtons[clearButtons.length - 1]);
+		await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/recipes"));
+		expect(window.location.search).not.toContain("sort=newest");
+	});
+
 	it("moves focus to the count after the no-match Clear filters button", async () => {
 		const user = userEvent.setup();
 		await renderBrowse("/recipes?time=20");

@@ -147,3 +147,15 @@ export function hasActiveBrowseFilters(query: BrowseQuery): boolean {
 	return query.time !== null || query.kcal !== null || query.fav;
 }
 
+export function clearBrowseFilters(query: BrowseQuery): BrowseQuery {
+	return {
+		...query,
+		time: null,
+		kcal: null,
+		fav: false,
+		page: 1,
+		sort: query.sortPinned ? query.sort : defaultBrowseSort(query.q),
+		sortPinned: Boolean(query.sortPinned),
+	};
+}
+

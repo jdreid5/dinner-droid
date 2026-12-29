@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import SearchBar from "./SearchBar";
 import BrowseControls from "./BrowseControls";
 import { BrowseNavContext } from "./browseNav";
-import { defaultBrowseSort, parseBrowseSearchParams, type BrowseQuery } from "@/lib/browseQuery";
+import { clearBrowseFilters, parseBrowseSearchParams, type BrowseQuery } from "@/lib/browseQuery";
 import {
 	clearPendingBrowseSearch,
 	noteBrowseAddressLanded,
@@ -223,20 +223,7 @@ export default function BrowseChrome({
 						onChange={(next) => applyQuery(next, "push")}
 						onClearFilters={() => {
 							requestCountFocus();
-							applyQuery(
-								{
-									...displayQuery,
-									time: null,
-									kcal: null,
-									fav: false,
-									page: 1,
-									sort: displayQuery.sortPinned
-										? displayQuery.sort
-										: defaultBrowseSort(displayQuery.q),
-									sortPinned: Boolean(displayQuery.sortPinned),
-								},
-								"push",
-							);
+							applyQuery(clearBrowseFilters(displayQuery), "push");
 						}}
 					/>
 				)}
