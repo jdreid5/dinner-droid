@@ -100,7 +100,10 @@ export default function FavouriteButton({
 				await addFavourite(recipeId);
 				setFavourited(true);
 			}
-			router.refresh();
+			// Browse keeps an unfavourited card in place until the next load.
+			if (pathname !== "/recipes") {
+				router.refresh();
+			}
 		} catch (err) {
 			setWarning(
 				getUserFacingErrorMessage(
