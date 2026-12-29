@@ -86,6 +86,9 @@ vi.mock("next/link", () => ({
 			href={href}
 			{...props}
 			onClick={(event) => {
+				if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) {
+					return;
+				}
 				event.preventDefault();
 				scheduleNavigation(() => {
 					window.history.pushState({}, "", href);
@@ -427,6 +430,32 @@ describe("Browse delayed navigation", () => {
 		await user.selectOptions(cookTime, "30");
 		await waitFor(() => expect(screen.getByText("Filtered 30")).toBeInTheDocument());
 		expect(cookTime).toHaveFocus();
+	});
+
+	it("clears Updating after Back returns to the same unfiltered list", async () => {
+		window.history.replaceState({}, "", "/");
+		window.history.pushState({}, "", "/recipes");
+		window.history.pushState({}, "", "/recipes?q=chicken");
+		window.history.replaceState({}, "", "/recipes");
+		await renderBrowse("/recipes");
+		expect(screen.getByText("Page 1 stew")).toBeInTheDocument();
+		window.history.back();
+		window.dispatchEvent(new PopStateEvent("popstate"));
+		await waitFor(() => expect(window.location.pathname + window.location.search).toBe("/recipes"));
+		expect(screen.getByText("Page 1 stew")).toBeInTheDocument();
+		await waitFor(() => expect(screen.queryByText("Updating")).not.toBeInTheDocument());
+	});
+
+	it("does not leave Updating after a modified click on a page link", async () => {
+		await renderBrowse("/recipes");
+		const next = screen.getByRole("link", { name: "Next" });
+		next.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, ctrlKey: true }));
+		expect(window.location.search).toBe("");
+		expect(screen.getByText("Page 1 stew")).toBeInTheDocument();
+		expect(screen.queryByText("Updating")).not.toBeInTheDocument();
+		await new Promise((resolve) => setTimeout(resolve, 1000));
+		expect(window.location.search).toBe("");
+		expect(screen.queryByText("Updating")).not.toBeInTheDocument();
 	});
 
 	it("shows Updating after Back until the previous page is on screen", async () => {

@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import SearchBar from "./SearchBar";
 import BrowseControls from "./BrowseControls";
 import { BrowseNavContext } from "./browseNav";
-import { browseHref, parseBrowseSearchParams, type BrowseQuery } from "@/lib/browseQuery";
+import { parseBrowseSearchParams, type BrowseQuery } from "@/lib/browseQuery";
 import {
 	clearPendingBrowseSearch,
 	noteBrowseAddressLanded,
@@ -22,12 +22,6 @@ type BrowseChromeProps = {
 	showControls: boolean;
 	children: ReactNode;
 };
-
-function searchFromQuery(query: BrowseQuery): string {
-	const href = browseHref("/recipes", query);
-	const index = href.indexOf("?");
-	return index === -1 ? "" : href.slice(index);
-}
 
 function sameSearch(left: string, right: string): boolean {
 	return (
@@ -58,7 +52,6 @@ export default function BrowseChrome({
 	const focusOriginRef = useRef<Element | null>(null);
 	const scrollListRef = useRef(false);
 	const routeOriginRef = useRef<string | null>(null);
-	const awaitingAddressRef = useRef(false);
 
 	if (status === "ready" || status === "fallback") {
 		lastReadyRef.current = children;
@@ -137,22 +130,17 @@ export default function BrowseChrome({
 	}, []);
 
 	useEffect(() => {
-		const onPopState = () => {
-			routeOriginRef.current = searchFromQuery(query);
-			awaitingAddressRef.current = !sameSearch(window.location.search, routeOriginRef.current)
-				? false
-				: true;
-			setRoutePending(true);
-		};
 		const onClick = (event: MouseEvent) => {
+			if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) {
+				return;
+			}
 			const target = event.target;
 			if (!(target instanceof Element)) return;
 			const anchor = target.closest("a");
-			if (!anchor) return;
+			if (!anchor || anchor.target === "_blank") return;
 			const pages = anchor.closest('nav[aria-label="Recipe pages"]');
 			if (!pages) return;
 			routeOriginRef.current = window.location.search;
-			awaitingAddressRef.current = true;
 			setRoutePending(true);
 			scrollListRef.current = true;
 			const label = anchor.textContent?.trim();
@@ -167,10 +155,8 @@ export default function BrowseChrome({
 			const pageSize = Number(pages.getAttribute("data-page-size") || "0");
 			if (total > 0 && pageSize > 0 && destination * pageSize >= total) requestCountFocus();
 		};
-		window.addEventListener("popstate", onPopState);
 		document.addEventListener("click", onClick);
 		return () => {
-			window.removeEventListener("popstate", onPopState);
 			document.removeEventListener("click", onClick);
 		};
 	}, [query, requestCountFocus]);
@@ -178,11 +164,9 @@ export default function BrowseChrome({
 	useEffect(() => {
 		const addressStillOnOrigin =
 			routePending &&
-			awaitingAddressRef.current &&
 			routeOriginRef.current !== null &&
 			sameSearch(window.location.search, routeOriginRef.current);
 		if (addressStillOnOrigin || listPending || pending) return;
-		awaitingAddressRef.current = false;
 
 		if (routePending) {
 			setRoutePending(false);
