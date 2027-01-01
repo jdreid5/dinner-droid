@@ -35,6 +35,13 @@ updates:
       - dependency-name: "@types/node"
         update-types:
           - "version-update:semver-major"
+      # Hold major Prisma upgrades because Prisma 8 broke `prisma generate`
+      - dependency-name: "prisma"
+        update-types:
+          - "version-update:semver-major"
+      - dependency-name: "@prisma/*"
+        update-types:
+          - "version-update:semver-major"
     groups:
       minor-and-patch:
         patterns:
